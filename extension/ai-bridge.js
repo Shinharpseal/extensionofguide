@@ -1,5 +1,5 @@
-if (!window.__aiNavigatorBridgeReady) {
-  window.__aiNavigatorBridgeReady = true;
+if (window.__aiNavigatorBridgeVersion !== "0.3.1") {
+  window.__aiNavigatorBridgeVersion = "0.3.1";
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type !== "navigator:ai-request") return false;
@@ -16,27 +16,21 @@ if (!window.__aiNavigatorBridgeReady) {
       throw new Error("AI 요청 데이터가 올바르지 않습니다.");
     }
 
-    let composer = findComposer();
-    if (!composer) {
-      throw new Error("AI 사이트의 메시지 입력란을 찾지 못했습니다. 로그인 후 다시 시도해 주세요.");
+    let composer = await waitForComposer();
+    if (getComposerText(composer).trim()) {
+      throw new Error("AI 입력란에 미전송 문구가 있어 덮어쓰지 않았습니다. 입력란을 비운 뒤 다시 요청해 주세요.");
     }
 
-    const responseCount = findResponses().length;
+    const previousResponses = findResponses();
+    const responseCount = previousResponses.length;
+    const previousResponse = previousResponses.at(-1)?.innerText.trim() ?? "";
     await attachScreenshot(screenshot);
-    composer = findComposer();
-    if (!composer) {
-      throw new Error("화면을 첨부한 뒤 메시지 입력란을 찾지 못했습니다.");
-    }
+    composer = await waitForComposer();
     setComposerText(composer, prompt);
-    await wait(250);
-
-    const sendButton = findSendButton(composer);
-    if (!sendButton || sendButton.disabled || sendButton.getAttribute("aria-disabled") === "true") {
-      throw new Error("AI 사이트의 전송 버튼을 찾지 못했습니다.");
-    }
+    const sendButton = await waitForSendButton(composer);
     sendButton.click();
 
-    return waitForResponse(responseCount);
+    return waitForResponse(responseCount, previousResponse);
   }
 
   function isExpectedProvider(provider) {
@@ -78,13 +72,35 @@ if (!window.__aiNavigatorBridgeReady) {
     }));
   }
 
+  async function waitForComposer() {
+    const deadline = Date.now() + 60000;
+    while (Date.now() < deadline) {
+      const composer = findComposer();
+      if (composer) return composer;
+      await wait(500);
+    }
+    throw new Error("AI 입력란이 준비되지 않았습니다. 로그인 상태와 AI 사이트 탭을 확인해 주세요.");
+  }
+
+  function getComposerText(composer) {
+    return composer instanceof HTMLTextAreaElement || composer instanceof HTMLInputElement
+      ? composer.value
+      : composer.innerText ?? composer.textContent ?? "";
+  }
+
   async function attachScreenshot(dataUrl) {
-    const inputs = queryAllDeep('input[type="file"]').filter((candidate) => !candidate.disabled);
-    const input = inputs.find((candidate) => (
-      !candidate.accept || /image|\*|\.png|\.jpe?g/i.test(candidate.accept)
-    ));
+    const deadline = Date.now() + 20000;
+    let input;
+    while (Date.now() < deadline) {
+      const inputs = queryAllDeep('input[type="file"]').filter((candidate) => !candidate.disabled);
+      input = inputs.find((candidate) => (
+        !candidate.accept || /image|\*|\.png|\.jpe?g/i.test(candidate.accept)
+      ));
+      if (input) break;
+      await wait(500);
+    }
     if (!input) {
-      throw new Error("AI 사이트에서 이미지 첨부 입력란을 찾지 못했습니다.");
+      throw new Error("AI 사이트의 이미지 첨부 기능이 준비되지 않았습니다.");
     }
 
     const previousPreviewCount = findAttachmentPreviews().length;
@@ -144,6 +160,18 @@ if (!window.__aiNavigatorBridgeReady) {
       ));
   }
 
+  async function waitForSendButton(composer) {
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      const button = findSendButton(composer);
+      if (button && !button.disabled && button.getAttribute("aria-disabled") !== "true") {
+        return button;
+      }
+      await wait(250);
+    }
+    throw new Error("AI 사이트의 전송 버튼이 준비되지 않았습니다.");
+  }
+
   function findResponses() {
     const selectors = [
       '[data-message-author-role="assistant"]',
@@ -170,7 +198,7 @@ if (!window.__aiNavigatorBridgeReady) {
     return [...new Set(nodes)];
   }
 
-  async function waitForResponse(previousCount) {
+  async function waitForResponse(previousCount, previousResponse) {
     const deadline = Date.now() + 180000;
     let previousText = "";
     let stableSince = 0;
@@ -179,10 +207,11 @@ if (!window.__aiNavigatorBridgeReady) {
       const responses = findResponses();
       const latest = responses.at(-1)?.innerText.trim() ?? "";
       const generating = [...document.querySelectorAll(
-        '[data-testid="stop-button"], button[aria-label*="Stop generating" i], button[aria-label*="Stop response" i], button[aria-label*="응답 중지"]'
+        '[data-testid="stop-button"], button[aria-label*="Stop generating" i], button[aria-label*="Stop response" i], button[aria-label="Stop" i], button[aria-label*="응답 중지"]'
       )].some(isVisible);
+      const newResponse = responses.length > previousCount || (latest && latest !== previousResponse);
 
-      if (responses.length > previousCount && latest && !generating) {
+      if (newResponse && latest && !generating) {
         if (latest === previousText) {
           if (!stableSince) stableSince = Date.now();
           if (Date.now() - stableSince >= 2000) return latest;

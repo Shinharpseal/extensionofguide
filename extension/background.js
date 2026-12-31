@@ -6,7 +6,7 @@ chrome.runtime.onInstalled.addListener(() => {
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message?.type === "navigator:generate-plan") {
-    generatePlan(message.provider, message.prompt, message.pageTabId)
+    generatePlan(message.provider, message.prompt, message.pageTabId, message.screenshot)
       .then((response) => sendResponse({ ok: true, response }))
       .catch((error) => sendResponse({ ok: false, error: error.message }));
     return true;
@@ -25,11 +25,15 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   return true;
 });
 
-async function generatePlan(provider, prompt, expectedPageTabId) {
+async function generatePlan(provider, prompt, expectedPageTabId, screenshot) {
   const providerInfo = getProviderInfo(provider);
   if (!providerInfo || typeof prompt !== "string" || !prompt.trim()
     || !Number.isInteger(expectedPageTabId)) {
     throw new Error("AI 선택 또는 작업 요청문이 올바르지 않습니다.");
+  }
+  if (typeof screenshot !== "string" || !screenshot.startsWith("data:image/png;base64,")
+    || screenshot.length <= "data:image/png;base64,".length) {
+    throw new Error("캡처 이미지가 AI 연동에 전달되지 않았습니다. 다시 캡처해 주세요.");
   }
 
   const permitted = await chrome.permissions.contains({ origins: [providerInfo.origin] });
@@ -46,16 +50,7 @@ async function generatePlan(provider, prompt, expectedPageTabId) {
     throw new Error("화면을 캡처할 수 없습니다. 일반 웹페이지를 열고 다시 시작해 주세요.");
   }
 
-  const screenshot = await chrome.tabs.captureVisibleTab(pageTab.windowId, { format: "png" });
-  if (!screenshot?.startsWith("data:image/png;base64,")) {
-    throw new Error("현재 화면을 캡처하지 못했습니다.");
-  }
-
-  const aiTab = await chrome.tabs.create({
-    url: providerInfo.url,
-    active: false,
-    windowId: pageTab.windowId
-  });
+  const aiTab = await getOrCreateProviderTab(providerInfo, pageTab);
   if (typeof aiTab.id !== "number") {
     throw new Error("AI 사이트 탭을 열지 못했습니다.");
   }
@@ -83,16 +78,32 @@ async function generatePlan(provider, prompt, expectedPageTabId) {
   }
 }
 
+async function getOrCreateProviderTab(providerInfo, pageTab) {
+  const tabs = await chrome.tabs.query({ url: providerInfo.urlPattern });
+  const existing = tabs
+    .filter((tab) => tab.id !== pageTab.id && typeof tab.id === "number")
+    .sort((left, right) => Number(right.active) - Number(left.active) || right.id - left.id)[0];
+
+  if (existing) return existing;
+  return chrome.tabs.create({
+    url: providerInfo.url,
+    active: false,
+    windowId: pageTab.windowId
+  });
+}
+
 function getProviderInfo(provider) {
   if (provider === "gemini") {
     return {
       origin: "https://gemini.google.com/*",
+      urlPattern: "https://gemini.google.com/*",
       url: "https://gemini.google.com/app"
     };
   }
   if (provider === "chatgpt") {
     return {
       origin: "https://chatgpt.com/*",
+      urlPattern: "https://chatgpt.com/*",
       url: "https://chatgpt.com/"
     };
   }

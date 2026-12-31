@@ -59,6 +59,10 @@
             화면 캡처와 함께 AI에게 계획 요청
           </button>
           <p class="field-note privacy-note">누르면 현재 웹페이지 화면과 목표가 선택한 AI 사이트로 전송됩니다. 민감한 정보가 보이지 않는지 먼저 확인하세요. 확장 프로그램은 캡처 이미지를 저장하지 않습니다.</p>
+          <div class="capture-preview" id="capture-preview" hidden>
+            <span>AI로 보낼 현재 화면</span>
+            <img id="capture-image" alt="AI에 전송할 화면 캡처 미리보기">
+          </div>
           <label class="field-label" for="plan-prompt">요청문</label>
           <textarea id="plan-prompt" rows="7" readonly hidden></textarea>
           <button class="text-button copy-button" id="copy-plan-prompt-button" type="button" hidden>요청문 복사</button>

@@ -11,6 +11,8 @@ const elements = {
   copyPlanPrompt: document.querySelector("#copy-plan-prompt-button"),
   planResponse: document.querySelector("#plan-response"),
   applyPlan: document.querySelector("#apply-plan-button"),
+  capturePreview: document.querySelector("#capture-preview"),
+  captureImage: document.querySelector("#capture-image"),
   planPreview: document.querySelector("#plan-preview"),
   planTitle: document.querySelector("#plan-title"),
   planSteps: document.querySelector("#plan-steps"),
@@ -118,6 +120,8 @@ elements.generatePlan.addEventListener("click", async () => {
   elements.copyPlanPrompt.hidden = false;
   elements.planResponse.value = "";
   responseTabId = null;
+  elements.capturePreview.hidden = true;
+  elements.captureImage.removeAttribute("src");
   renderApplyButton();
   try {
     if (previousTabId !== undefined) {
@@ -125,14 +129,21 @@ elements.generatePlan.addEventListener("click", async () => {
       if (!removed.ok) throw new Error(`기존 가이드를 정리하지 못했습니다: ${removed.error}`);
     }
     const [pageTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-    if (typeof pageTab?.id !== "number") {
+    if (typeof pageTab?.id !== "number" || !Number.isInteger(pageTab.windowId)) {
       throw new Error("화면을 캡처할 웹페이지를 찾지 못했습니다.");
     }
+    const screenshot = await chrome.tabs.captureVisibleTab(pageTab.windowId, { format: "png" });
+    if (!screenshot?.startsWith("data:image/png;base64,")) {
+      throw new Error("현재 화면을 캡처하지 못했습니다.");
+    }
+    elements.captureImage.src = screenshot;
+    elements.capturePreview.hidden = false;
     const result = await chrome.runtime.sendMessage({
       type: "navigator:generate-plan",
       provider: requestedProvider,
       prompt,
-      pageTabId: pageTab.id
+      pageTabId: pageTab.id,
+      screenshot
     });
     if (!result?.ok) throw new Error(result?.error || "AI에서 계획을 받지 못했습니다.");
     if (elements.goal.value.trim() !== requestedGoal) {
@@ -170,6 +181,8 @@ elements.goal.addEventListener("input", () => {
   saveTimer = setTimeout(() => {
     chrome.storage.local.set({ goal: elements.goal.value.trim() }).catch(showError);
   }, 250);
+  elements.capturePreview.hidden = true;
+  elements.captureImage.removeAttribute("src");
   if (activePlan || responseTabId !== null || elements.planPrompt.value || elements.planResponse.value) {
     const previousTabId = activePlan?.tabId ?? responseTabId;
     activePlan = null;
@@ -181,6 +194,8 @@ elements.goal.addEventListener("input", () => {
     elements.planPrompt.hidden = true;
     elements.copyPlanPrompt.hidden = true;
     elements.planResponse.value = "";
+    elements.capturePreview.hidden = true;
+    elements.captureImage.removeAttribute("src");
     renderApplyButton();
     chrome.storage.local.remove(["plan", "planResponse", "responseTabId"]).catch(showError);
     renderPlan(null);
