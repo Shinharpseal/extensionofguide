@@ -59,8 +59,15 @@ button {
 
 .brand img {
   display: block;
-  width: 124px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
+}
+
+.brand-name {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
 }
 
 .version {
@@ -415,6 +422,76 @@ textarea:focus {
   border-radius: 8px;
   background: #fff;
   box-shadow: 0 5px 16px #15243b0a;
+}
+
+.history-section {
+  margin: 18px 0;
+  padding-top: 12px;
+  border-top: 1px solid #eceef1;
+}
+
+.history-section .section-heading {
+  margin-bottom: 4px;
+}
+
+.history-section h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.history-section .text-button {
+  min-height: 26px;
+}
+
+.conversation-history {
+  margin-top: 8px;
+}
+
+.history-empty {
+  margin: 0;
+  color: #737c89;
+  font-size: 11px;
+}
+
+.history-entry {
+  margin-top: 7px;
+  border: 1px solid #e2e5e9;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.history-entry summary {
+  padding: 8px 10px;
+  color: #303844;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.history-entry-body {
+  padding: 0 10px 10px;
+}
+
+.history-entry-body p {
+  margin: 8px 0 4px;
+  color: #596372;
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.history-entry-body pre {
+  max-height: 180px;
+  overflow: auto;
+  margin: 0;
+  padding: 7px;
+  border-radius: 4px;
+  background: #f7f8fa;
+  color: #303844;
+  font: 10px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .tutorial-heading {

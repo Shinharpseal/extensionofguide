@@ -10,7 +10,8 @@
     <div class="app-shell">
       <header class="topbar">
         <a class="brand" href="#" aria-label="AI Navigator 홈">
-          <img src="assets/brand.svg" alt="navigator." width="124" height="28">
+          <img src="assets/ai-navigator-logo.png" alt="" width="26" height="26">
+          <span class="brand-name">AI Navigator</span>
           <span class="version">v0.3</span>
         </a>
         <button class="icon-button" id="reset-button" type="button" aria-label="초기화" title="초기화">
@@ -112,6 +113,15 @@
           </div>
         </section>
 
+        <section class="history-section" aria-labelledby="history-title">
+          <div class="section-heading">
+            <h2 id="history-title">이전 대화</h2>
+            <button class="text-button" id="clear-history-button" type="button" disabled>기록 삭제</button>
+          </div>
+          <p class="field-note">최근 20건을 이 브라우저에 저장합니다. 화면 캡처는 저장하지 않습니다.</p>
+          <div class="conversation-history" id="conversation-history"></div>
+        </section>
+
         <div class="notice" id="notice" role="status" aria-live="polite"></div>
       </main>
 
@@ -121,6 +131,7 @@
       </footer>
     </div>
     <script src="workflow.js"></script>
+    <script src="conversation-history.js"></script>
     <script src="sidepanel.js"></script>
   </body>
 </html>

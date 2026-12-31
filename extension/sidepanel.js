@@ -16,6 +16,8 @@ const elements = {
   planPreview: document.querySelector("#plan-preview"),
   planTitle: document.querySelector("#plan-title"),
   planSteps: document.querySelector("#plan-steps"),
+  clearHistory: document.querySelector("#clear-history-button"),
+  conversationHistory: document.querySelector("#conversation-history"),
   start: document.querySelector("#start-button"),
   previous: document.querySelector("#previous-button"),
   next: document.querySelector("#next-button"),
@@ -39,14 +41,18 @@ let selectedProvider = null;
 let activePlan = null;
 let responseTabId = null;
 let generatingPlan = false;
+let conversationHistory = [];
 let saveTimer;
 
 initialize().catch(showError);
 
 async function initialize() {
-  const saved = await chrome.storage.local.get(["goal", "provider", "plan", "planResponse", "responseTabId"]);
+  const saved = await chrome.storage.local.get([
+    "goal", "provider", "plan", "planResponse", "responseTabId", "conversationHistory"
+  ]);
   elements.goal.value = saved.goal ?? "";
   elements.planResponse.value = saved.planResponse ?? "";
+  conversationHistory = AINavigatorHistory.normalize(saved.conversationHistory);
   responseTabId = Number.isInteger(saved.responseTabId) ? saved.responseTabId : null;
   selectedProvider = saved.provider ?? null;
   if (saved.plan) {
@@ -61,6 +67,7 @@ async function initialize() {
   renderApplyButton();
   renderProvider();
   renderPlan(activePlan);
+  renderConversationHistory();
   render();
 }
 
@@ -160,7 +167,22 @@ elements.generatePlan.addEventListener("click", async () => {
       planResponse: elements.planResponse.value,
       responseTabId
     });
+    let historyError = null;
+    try {
+      await saveConversation({
+        createdAt: Date.now(),
+        provider: requestedProvider,
+        goal: requestedGoal,
+        prompt,
+        response: elements.planResponse.value
+      });
+    } catch (error) {
+      historyError = error;
+    }
     await applyPlanResponse(elements.planResponse.value, responseTabId);
+    if (historyError) {
+      announce(`계획은 적용했지만 대화 기록을 저장하지 못했습니다: ${historyError.message}`);
+    }
   } catch (error) {
     announce(`계획을 만들지 못했습니다: ${error.message}`);
   } finally {
@@ -171,6 +193,16 @@ elements.generatePlan.addEventListener("click", async () => {
 });
 
 elements.planResponse.addEventListener("input", renderApplyButton);
+elements.clearHistory.addEventListener("click", async () => {
+  try {
+    await chrome.storage.local.remove("conversationHistory");
+    conversationHistory = [];
+    renderConversationHistory();
+    announce("이전 대화 기록을 모두 삭제했습니다.");
+  } catch (error) {
+    announce(`대화 기록을 삭제하지 못했습니다: ${error.message}`);
+  }
+});
 elements.applyPlan.addEventListener("click", () => {
   applyPlanResponse(elements.planResponse.value, responseTabId ?? activePlan?.tabId)
     .catch((error) => announce(`계획을 적용하지 못했습니다: ${error.message}`));
@@ -305,7 +337,9 @@ elements.reset.addEventListener("click", async () => {
   paused = false;
   currentStep = 0;
   render();
-  announce(result.ok ? "목표와 테스트 진행 상태를 초기화했습니다." : result.error);
+  announce(result.ok
+    ? "목표와 현재 계획을 초기화했습니다. 이전 대화 기록은 보존됩니다."
+    : result.error);
 });
 
 async function render() {
@@ -396,6 +430,48 @@ function renderPlan(plan) {
     item.append(goal, detail);
     elements.planSteps.append(item);
   }
+}
+
+function renderConversationHistory() {
+  elements.conversationHistory.replaceChildren();
+  elements.clearHistory.disabled = conversationHistory.length === 0;
+  if (!conversationHistory.length) {
+    const empty = document.createElement("p");
+    empty.className = "history-empty";
+    empty.textContent = "저장된 대화가 없습니다.";
+    elements.conversationHistory.append(empty);
+    return;
+  }
+
+  for (const entry of conversationHistory) {
+    const details = document.createElement("details");
+    details.className = "history-entry";
+    const summary = document.createElement("summary");
+    const provider = getProviderInfo(entry.provider)?.name ?? entry.provider;
+    summary.textContent = `${new Date(entry.createdAt).toLocaleString()} · ${provider} · ${entry.goal}`;
+
+    const body = document.createElement("div");
+    body.className = "history-entry-body";
+    appendHistoryContent(body, "요청문", entry.prompt);
+    appendHistoryContent(body, "AI 응답", entry.response);
+    details.append(summary, body);
+    elements.conversationHistory.append(details);
+  }
+}
+
+function appendHistoryContent(container, label, content) {
+  const heading = document.createElement("p");
+  heading.textContent = label;
+  const text = document.createElement("pre");
+  text.textContent = content;
+  container.append(heading, text);
+}
+
+async function saveConversation(record) {
+  const saved = await chrome.storage.local.get("conversationHistory");
+  conversationHistory = AINavigatorHistory.prepend(saved.conversationHistory, record);
+  await chrome.storage.local.set({ conversationHistory });
+  renderConversationHistory();
 }
 
 async function applyPlanResponse(response, tabId) {
