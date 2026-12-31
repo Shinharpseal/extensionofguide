@@ -1,5 +1,6 @@
-if (!window.__aiNavigatorContentReady) {
-  window.__aiNavigatorContentReady = true;
+if (window.__aiNavigatorContentVersion !== "0.3.0") {
+  document.querySelectorAll("[data-ai-navigator-overlay]").forEach((overlay) => overlay.remove());
+  window.__aiNavigatorContentVersion = "0.3.0";
 
   const host = document.createElement("div");
   host.setAttribute("data-ai-navigator-overlay", "");
@@ -27,15 +28,17 @@ if (!window.__aiNavigatorContentReady) {
 
       .guide-card {
         position: fixed;
-        width: min(292px, calc(100vw - 32px));
+        width: min(520px, calc(100vw - 32px));
+        max-height: calc(100vh - 24px);
+        overflow: auto;
         box-sizing: border-box;
-        padding: 13px 14px 12px;
+        padding: 28px;
         border: 1px solid #dce4ef;
-        border-radius: 10px;
+        border-radius: 16px;
         background: #fff;
-        box-shadow: 0 8px 26px #15243b26;
+        box-shadow: 0 12px 32px #15243b26;
         color: #20242b;
-        font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        font: clamp(24px, 2.8vw, 39px)/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         pointer-events: auto;
       }
 
@@ -43,13 +46,13 @@ if (!window.__aiNavigatorContentReady) {
         display: flex;
         align-items: flex-start;
         justify-content: space-between;
-        gap: 12px;
+        gap: 20px;
       }
 
       .guide-label {
-        margin: 0 0 5px;
+        margin: 0 0 12px;
         color: #2864dc;
-        font-size: 10px;
+        font-size: clamp(19px, 2.1vw, 30px);
         font-weight: 700;
         letter-spacing: .05em;
         text-transform: uppercase;
@@ -57,29 +60,29 @@ if (!window.__aiNavigatorContentReady) {
 
       .guide-title {
         margin: 0;
-        font-size: 13px;
+        font-size: clamp(24px, 2.8vw, 39px);
         font-weight: 650;
       }
 
       .guide-description {
-        margin: 6px 0 0;
+        margin: 16px 0 0;
         color: #6f7885;
-        font-size: 11px;
+        font-size: clamp(22px, 2.35vw, 33px);
       }
 
       .close {
         display: grid;
-        width: 24px;
-        height: 24px;
-        flex: 0 0 24px;
+        width: 48px;
+        height: 48px;
+        flex: 0 0 48px;
         place-items: center;
         padding: 0;
         border: 0;
-        border-radius: 6px;
+        border-radius: 12px;
         background: transparent;
         color: #75808c;
         cursor: pointer;
-        font: 18px/1 sans-serif;
+        font: 36px/1 sans-serif;
       }
 
       .close:hover {
@@ -88,12 +91,12 @@ if (!window.__aiNavigatorContentReady) {
 
       .step {
         display: inline-block;
-        margin-top: 10px;
-        padding: 3px 7px;
+        margin-top: 22px;
+        padding: 9px 18px;
         border-radius: 99px;
         background: #edf3ff;
         color: #2458bb;
-        font-size: 10px;
+        font-size: clamp(19px, 2.1vw, 30px);
         font-weight: 600;
       }
     </style>
@@ -133,10 +136,13 @@ if (!window.__aiNavigatorContentReady) {
     spotlight.style.width = `${width}px`;
     spotlight.style.height = `${height}px`;
 
-    const cardWidth = Math.min(292, window.innerWidth - 32);
+    const cardWidth = Math.min(520, window.innerWidth - 32);
     const cardLeft = Math.max(16, Math.min(window.innerWidth - cardWidth - 16, left));
     const preferredTop = top + height + 12;
-    const cardTop = preferredTop + 112 < window.innerHeight ? preferredTop : Math.max(12, top - 112);
+    const cardHeight = card.getBoundingClientRect().height;
+    const cardTop = preferredTop + cardHeight <= window.innerHeight - 12
+      ? preferredTop
+      : Math.max(12, top - cardHeight - 12);
     card.style.left = `${cardLeft}px`;
     card.style.top = `${cardTop}px`;
   }
@@ -158,8 +164,11 @@ if (!window.__aiNavigatorContentReady) {
     }
 
     activeStep = message.step;
-    title.textContent = message.step.title;
-    description.textContent = message.step.description;
+    title.textContent = message.step.goal ?? message.step.title ?? "";
+    description.textContent = [
+      message.step.expected_element ? `찾을 요소: ${message.step.expected_element}` : "",
+      message.step.completion_condition ? `완료 조건: ${message.step.completion_condition}` : message.step.description ?? ""
+    ].filter(Boolean).join(" · ");
     stepIndicator.textContent = `단계 ${message.stepNumber} / ${message.stepCount}`;
     spotlight.hidden = false;
     card.hidden = false;

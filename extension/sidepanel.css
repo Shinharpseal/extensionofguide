@@ -275,8 +275,13 @@ textarea:focus {
   display: block;
   margin: 10px 0 5px;
   color: #596372;
-  font-size: 10px;
+  font-size: 13px;
   font-weight: 600;
+}
+
+.workflow-section .privacy-note {
+  margin: 8px 0 0;
+  font-size: 12px;
 }
 
 .workflow-button {
@@ -305,7 +310,7 @@ textarea:focus {
 
 .plan-preview h3 {
   margin: 0 0 7px;
-  font-size: 11px;
+  font-size: 18px;
 }
 
 .plan-preview ol {
@@ -314,9 +319,9 @@ textarea:focus {
 }
 
 .plan-preview li {
-  margin: 0 0 8px;
-  padding-left: 2px;
-  font-size: 10px;
+  margin: 0 0 14px;
+  padding-left: 4px;
+  font-size: 16px;
 }
 
 .plan-preview li:last-child {
@@ -329,9 +334,10 @@ textarea:focus {
 }
 
 .plan-preview li span {
-  margin-top: 3px;
+  margin-top: 6px;
   color: #697382;
-  line-height: 1.5;
+  line-height: 1.6;
+  white-space: pre-line;
 }
 
 [hidden] {
@@ -355,6 +361,7 @@ textarea:focus {
 
 .button:disabled {
   cursor: not-allowed;
+  opacity: 0.58;
 }
 
 .button-secondary {
@@ -406,7 +413,7 @@ textarea:focus {
 
 .step-counter {
   color: #657080;
-  font-size: 10px;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -444,14 +451,14 @@ textarea:focus {
   border-radius: 5px;
   background: #f7f9fc;
   color: var(--blue-dark);
-  font-size: 9px;
+  font-size: 14px;
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
 
 .step-preview h3 {
   margin: 1px 0 4px;
-  font-size: 12px;
+  font-size: 20px;
   font-weight: 650;
   line-height: 1.45;
 }
@@ -459,8 +466,8 @@ textarea:focus {
 .step-preview p {
   margin: 0;
   color: #697382;
-  font-size: 10px;
-  line-height: 1.5;
+  font-size: 16px;
+  line-height: 1.6;
 }
 
 .button-primary {
