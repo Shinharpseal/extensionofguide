@@ -5,6 +5,13 @@ chrome.runtime.onInstalled.addListener(() => {
 });
 
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message?.type === "navigator:check-provider") {
+    checkProviderConnection(message.provider)
+      .then((response) => sendResponse({ ok: true, response }))
+      .catch((error) => sendResponse({ ok: false, error: error.message }));
+    return true;
+  }
+
   if (message?.type === "navigator:generate-plan") {
     generatePlan(message.provider, message.prompt, message.pageTabId, message.screenshot)
       .then((response) => sendResponse({ ok: true, response }))
@@ -16,7 +23,14 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return false;
   }
 
-  showOverlay(message.command, message.step, message.stepNumber, message.stepCount, message.tabId)
+  showOverlay(
+    message.command,
+    message.step,
+    message.stepNumber,
+    message.stepCount,
+    message.tabId,
+    message.coordinateSpace
+  )
     .then(sendResponse)
     .catch((error) => {
       sendResponse({ ok: false, error: error.message });
@@ -24,6 +38,62 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   return true;
 });
+
+async function checkProviderConnection(provider) {
+  const providerInfo = getProviderInfo(provider);
+  if (!providerInfo) throw new Error("선택한 AI 제공자를 확인할 수 없습니다.");
+
+  const permitted = await chrome.permissions.contains({ origins: [providerInfo.origin] });
+  if (!permitted) throw new Error("AI 사이트 접근 권한이 없습니다.");
+
+  const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  if (!Number.isInteger(activeTab?.windowId)) {
+    throw new Error("AI 사이트 연결을 확인할 브라우저 창을 찾지 못했습니다.");
+  }
+
+  const providerTabs = await chrome.tabs.query({ url: providerInfo.urlPattern });
+  const aiTab = providerTabs
+    .filter((tab) => typeof tab.id === "number")
+    .sort((left, right) => Number(right.active) - Number(left.active) || right.id - left.id)[0]
+    ?? await chrome.tabs.create({
+      url: providerInfo.url,
+      active: false,
+      windowId: activeTab.windowId
+    });
+  if (typeof aiTab.id !== "number") throw new Error("AI 사이트 탭을 열지 못했습니다.");
+
+  await waitForTabComplete(aiTab.id);
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const [status] = await chrome.scripting.executeScript({
+      target: { tabId: aiTab.id },
+      func: () => {
+        const selectors = [
+          "#prompt-textarea",
+          'rich-textarea [contenteditable="true"]',
+          'div[contenteditable="true"][data-placeholder]',
+          'div[contenteditable="true"][role="textbox"]',
+          '[contenteditable="true"]',
+          "textarea[placeholder]"
+        ];
+        const roots = [document];
+        const nodes = [];
+        while (roots.length) {
+          const root = roots.pop();
+          for (const selector of selectors) nodes.push(...root.querySelectorAll(selector));
+          for (const element of root.querySelectorAll("*")) {
+            if (element.shadowRoot) roots.push(element.shadowRoot);
+          }
+        }
+        return nodes.some((node) => (
+          node.getClientRects().length > 0 && getComputedStyle(node).visibility !== "hidden"
+        ));
+      }
+    });
+    if (status?.result) return { connected: true };
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  return { connected: false };
+}
 
 async function generatePlan(provider, prompt, expectedPageTabId, screenshot) {
   const providerInfo = getProviderInfo(provider);
@@ -142,7 +212,7 @@ function waitForTabComplete(tabId) {
   });
 }
 
-async function showOverlay(command, step, stepNumber, stepCount, requestedTabId) {
+async function showOverlay(command, step, stepNumber, stepCount, requestedTabId, coordinateSpace) {
   const tab = typeof requestedTabId === "number"
     ? await chrome.tabs.get(requestedTabId)
     : (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
@@ -156,7 +226,7 @@ async function showOverlay(command, step, stepNumber, stepCount, requestedTabId)
 
   await chrome.scripting.executeScript({
     target: { tabId: tab.id },
-    files: ["content.js"]
+    files: ["workflow.js", "content.js"]
   });
 
   const response = await chrome.tabs.sendMessage(tab.id, {
@@ -164,7 +234,8 @@ async function showOverlay(command, step, stepNumber, stepCount, requestedTabId)
     command,
     step,
     stepNumber,
-    stepCount
+    stepCount,
+    coordinateSpace
   });
 
   return response ?? { ok: false, error: "페이지에서 오버레이 응답을 받지 못했습니다." };

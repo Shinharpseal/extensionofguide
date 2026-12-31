@@ -5,6 +5,7 @@ const elements = {
   providerGemini: document.querySelector("#provider-gemini"),
   providerChatGPT: document.querySelector("#provider-chatgpt"),
   openAI: document.querySelector("#open-ai-button"),
+  checkConnection: document.querySelector("#check-connection-button"),
   disconnect: document.querySelector("#disconnect-button"),
   generatePlan: document.querySelector("#build-plan-prompt-button"),
   planPrompt: document.querySelector("#plan-prompt"),
@@ -15,7 +16,10 @@ const elements = {
   captureImage: document.querySelector("#capture-image"),
   planPreview: document.querySelector("#plan-preview"),
   planTitle: document.querySelector("#plan-title"),
+  planStatus: document.querySelector("#plan-status"),
   planSteps: document.querySelector("#plan-steps"),
+  progressQuestion: document.querySelector("#progress-question"),
+  checkProgress: document.querySelector("#check-progress-button"),
   clearHistory: document.querySelector("#clear-history-button"),
   conversationHistory: document.querySelector("#conversation-history"),
   start: document.querySelector("#start-button"),
@@ -40,6 +44,9 @@ let completed = false;
 let selectedProvider = null;
 let activePlan = null;
 let responseTabId = null;
+let responseCoordinateSpace = "viewport";
+let pendingProvider = null;
+let providerConnection = "disconnected";
 let generatingPlan = false;
 let conversationHistory = [];
 let saveTimer;
@@ -48,10 +55,11 @@ initialize().catch(showError);
 
 async function initialize() {
   const saved = await chrome.storage.local.get([
-    "goal", "provider", "plan", "planResponse", "responseTabId", "conversationHistory"
+    "goal", "provider", "plan", "planResponse", "responseTabId", "responseCoordinateSpace", "conversationHistory"
   ]);
   elements.goal.value = saved.goal ?? "";
   elements.planResponse.value = saved.planResponse ?? "";
+  responseCoordinateSpace = saved.responseCoordinateSpace === "page" ? "page" : "viewport";
   conversationHistory = AINavigatorHistory.normalize(saved.conversationHistory);
   responseTabId = Number.isInteger(saved.responseTabId) ? saved.responseTabId : null;
   selectedProvider = saved.provider ?? null;
@@ -59,16 +67,24 @@ async function initialize() {
     try {
       activePlan = AINavigatorWorkflow.parsePlanResponse(JSON.stringify(saved.plan));
       if (Number.isInteger(saved.plan.tabId)) activePlan.tabId = saved.plan.tabId;
+      activePlan.coordinateSpace = saved.plan.coordinateSpace === "page" ? "page" : "viewport";
     } catch (error) {
-      await chrome.storage.local.remove(["plan", "planResponse", "responseTabId"]);
+      await chrome.storage.local.remove([
+        "plan", "planResponse", "responseTabId", "responseCoordinateSpace"
+      ]);
       announce(`저장된 계획 형식이 이전 버전이어서 지웠습니다. 새 계획을 만들어 주세요. (${error.message})`);
     }
   }
+  completed = Boolean(activePlan?.completed);
+  currentStep = completed ? Math.max(0, (activePlan?.steps.length ?? 0) - 1) : 0;
   renderApplyButton();
   renderProvider();
   renderPlan(activePlan);
   renderConversationHistory();
   render();
+  if (getProviderInfo(selectedProvider)) {
+    refreshProviderConnection(selectedProvider);
+  }
 }
 
 elements.providerGemini.addEventListener("click", () => selectProvider("gemini").catch(showError));
@@ -89,21 +105,32 @@ elements.openAI.addEventListener("click", async () => {
 elements.disconnect.addEventListener("click", async () => {
   try {
     const provider = getProviderInfo(selectedProvider);
-    if (provider) await chrome.permissions.remove({ origins: [provider.origin] });
+    if (provider) {
+      await chrome.permissions.remove({ origins: [provider.origin] });
+      if (await chrome.permissions.contains({ origins: [provider.origin] })) {
+        throw new Error(`${provider.name} 사이트 권한을 해제하지 못했습니다.`);
+      }
+    }
     await chrome.storage.local.remove("provider");
     selectedProvider = null;
+    providerConnection = "disconnected";
     renderProvider();
-    announce("AI 선택과 해당 사이트 접근 권한을 해제했습니다. 이미 열린 AI 탭은 직접 닫아 주세요.");
+    announce(`${provider?.name ?? "AI"} 연결과 사이트 접근 권한을 해제했습니다. 이미 열린 AI 탭은 직접 닫아 주세요.`);
   } catch (error) {
     showError(error);
   }
 });
 
+elements.checkConnection.addEventListener("click", () => refreshProviderConnection(selectedProvider, true));
 elements.copyPlanPrompt.addEventListener("click", copyPlanPrompt);
 
 elements.generatePlan.addEventListener("click", async () => {
   if (!getProviderInfo(selectedProvider)) {
     announce("먼저 Gemini 또는 ChatGPT를 선택하세요.");
+    return;
+  }
+  if (providerConnection !== "connected") {
+    announce("AI 입력창 연결을 확인한 뒤 다시 요청해 주세요.");
     return;
   }
   if (!elements.goal.value.trim()) {
@@ -118,7 +145,7 @@ elements.generatePlan.addEventListener("click", async () => {
   paused = false;
   render();
   renderProvider();
-  announce("현재 화면을 캡처해 선택한 AI에 전송하고 응답을 기다리는 중입니다.");
+  announce("전체 페이지를 캡처해 선택한 AI에 전송하고 응답을 기다리는 중입니다.");
   const requestedGoal = elements.goal.value.trim();
   const requestedProvider = selectedProvider;
   const prompt = AINavigatorWorkflow.buildPlanPrompt(requestedGoal);
@@ -126,6 +153,7 @@ elements.generatePlan.addEventListener("click", async () => {
   elements.planPrompt.hidden = false;
   elements.copyPlanPrompt.hidden = false;
   elements.planResponse.value = "";
+  elements.progressQuestion.value = "";
   responseTabId = null;
   elements.capturePreview.hidden = true;
   elements.captureImage.removeAttribute("src");
@@ -139,10 +167,13 @@ elements.generatePlan.addEventListener("click", async () => {
     if (typeof pageTab?.id !== "number" || !Number.isInteger(pageTab.windowId)) {
       throw new Error("화면을 캡처할 웹페이지를 찾지 못했습니다.");
     }
-    const screenshot = await chrome.tabs.captureVisibleTab(pageTab.windowId, { format: "png" });
-    if (!screenshot?.startsWith("data:image/png;base64,")) {
-      throw new Error("현재 화면을 캡처하지 못했습니다.");
-    }
+    const capture = await AINavigatorScreenshot.captureFullPage(
+      pageTab.id,
+      pageTab.windowId,
+      (tileCount) => announce(`전체 페이지 캡처 중 · ${tileCount}개 구간을 촬영했습니다.`)
+    );
+    const screenshot = capture.screenshot;
+    responseCoordinateSpace = "page";
     elements.captureImage.src = screenshot;
     elements.capturePreview.hidden = false;
     const result = await chrome.runtime.sendMessage({
@@ -165,7 +196,8 @@ elements.generatePlan.addEventListener("click", async () => {
     renderApplyButton();
     await chrome.storage.local.set({
       planResponse: elements.planResponse.value,
-      responseTabId
+      responseTabId,
+      responseCoordinateSpace
     });
     let historyError = null;
     try {
@@ -179,7 +211,7 @@ elements.generatePlan.addEventListener("click", async () => {
     } catch (error) {
       historyError = error;
     }
-    await applyPlanResponse(elements.planResponse.value, responseTabId);
+    await applyPlanResponse(elements.planResponse.value, responseTabId, responseCoordinateSpace);
     if (historyError) {
       announce(`계획은 적용했지만 대화 기록을 저장하지 못했습니다: ${historyError.message}`);
     }
@@ -193,6 +225,7 @@ elements.generatePlan.addEventListener("click", async () => {
 });
 
 elements.planResponse.addEventListener("input", renderApplyButton);
+elements.checkProgress.addEventListener("click", () => checkProgress());
 elements.clearHistory.addEventListener("click", async () => {
   try {
     await chrome.storage.local.remove("conversationHistory");
@@ -204,7 +237,11 @@ elements.clearHistory.addEventListener("click", async () => {
   }
 });
 elements.applyPlan.addEventListener("click", () => {
-  applyPlanResponse(elements.planResponse.value, responseTabId ?? activePlan?.tabId)
+  applyPlanResponse(
+    elements.planResponse.value,
+    responseTabId ?? activePlan?.tabId,
+    responseCoordinateSpace
+  )
     .catch((error) => announce(`계획을 적용하지 못했습니다: ${error.message}`));
 });
 
@@ -222,14 +259,18 @@ elements.goal.addEventListener("input", () => {
     paused = false;
     completed = false;
     responseTabId = null;
+    responseCoordinateSpace = "viewport";
     elements.planPrompt.value = "";
     elements.planPrompt.hidden = true;
     elements.copyPlanPrompt.hidden = true;
     elements.planResponse.value = "";
+    elements.progressQuestion.value = "";
     elements.capturePreview.hidden = true;
     elements.captureImage.removeAttribute("src");
     renderApplyButton();
-    chrome.storage.local.remove(["plan", "planResponse", "responseTabId"]).catch(showError);
+    chrome.storage.local.remove([
+      "plan", "planResponse", "responseTabId", "responseCoordinateSpace"
+    ]).catch(showError);
     renderPlan(null);
     sendOverlayCommand("remove", previousTabId).then((result) => {
       if (!result.ok) announce(result.error);
@@ -240,8 +281,9 @@ elements.goal.addEventListener("input", () => {
 });
 
 elements.start.addEventListener("click", async () => {
+  if (completed) return;
   if (!activePlan?.steps.length) {
-    announce("먼저 현재 화면을 캡처해 AI 계획을 만들어 주세요.");
+    announce("먼저 전체 페이지를 캡처해 AI 계획을 만들어 주세요.");
     return;
   }
   const resumeCurrentStep = started;
@@ -264,14 +306,7 @@ elements.previous.addEventListener("click", async () => {
 elements.next.addEventListener("click", async () => {
   if (!started || !activePlan) return;
   if (currentStep >= activePlan.steps.length - 1) {
-    playChime(true);
-    const result = await sendOverlayCommand("remove");
-    started = false;
-    paused = false;
-    completed = true;
-    await render();
-    if (!result.ok) announce(result.error);
-    announce(`"${activePlan.task}" 가이드를 완료했습니다. 잘하셨어요!`);
+    await checkProgress();
     return;
   }
   currentStep += 1;
@@ -317,7 +352,9 @@ elements.reset.addEventListener("click", async () => {
   clearTimeout(saveTimer);
   const previousTabId = activePlan?.tabId;
   try {
-    await chrome.storage.local.remove(["goal", "plan", "planResponse", "responseTabId"]);
+    await chrome.storage.local.remove([
+      "goal", "plan", "planResponse", "responseTabId", "responseCoordinateSpace"
+    ]);
   } catch (error) {
     showError(error);
     return;
@@ -325,10 +362,12 @@ elements.reset.addEventListener("click", async () => {
   elements.goal.value = "";
   activePlan = null;
   responseTabId = null;
+  responseCoordinateSpace = "viewport";
   elements.planPrompt.value = "";
   elements.planPrompt.hidden = true;
   elements.copyPlanPrompt.hidden = true;
   elements.planResponse.value = "";
+  elements.progressQuestion.value = "";
   renderApplyButton();
   completed = false;
   renderPlan(null);
@@ -347,28 +386,34 @@ async function render() {
   const step = steps[currentStep];
   const stepCount = steps.length;
   const progressValue = completed ? stepCount : started ? currentStep + 1 : 0;
-  elements.counter.textContent = `${progressValue} / ${stepCount}`;
+  elements.counter.textContent = completed ? "완료" : `${progressValue} / ${stepCount}`;
   elements.progress.setAttribute("aria-valuemax", String(stepCount));
-  elements.number.textContent = step ? String(currentStep + 1).padStart(2, "0") : "—";
-  elements.title.textContent = step?.goal ?? "먼저 AI 계획을 만들어 주세요.";
-  elements.description.textContent = step
+  elements.number.textContent = completed ? "✓" : step ? String(currentStep + 1).padStart(2, "0") : "—";
+  elements.title.textContent = completed ? "목표가 완료되었습니다." : step?.goal ?? "먼저 AI 계획을 만들어 주세요.";
+  elements.description.textContent = completed
+    ? activePlan?.status_message || "AI가 현재 화면에서 목표 달성을 확인했습니다."
+    : step
     ? `찾을 요소: ${step.expected_element} 완료 조건: ${step.completion_condition}`
-    : "목표를 입력하고 현재 화면을 AI에 보내면 맞춤 단계가 표시됩니다.";
+    : "목표를 입력하고 전체 페이지를 AI에 보내면 맞춤 단계가 표시됩니다.";
   elements.progressFill.style.width = `${stepCount ? (progressValue / stepCount) * 100 : 0}%`;
   elements.progress.setAttribute("aria-valuenow", String(progressValue));
-  elements.start.disabled = !stepCount || generatingPlan;
+  elements.start.disabled = !stepCount || generatingPlan || completed;
   elements.previous.disabled = !started || paused || currentStep === 0;
   elements.next.disabled = !started || paused || generatingPlan;
   elements.next.innerHTML = step && currentStep === stepCount - 1
-    ? "완료 <span aria-hidden=\"true\">✓</span>"
+    ? "현재 화면 확인 <span aria-hidden=\"true\">↻</span>"
     : "다음 <span aria-hidden=\"true\">→</span>";
+  elements.checkProgress.disabled = !activePlan?.steps.length
+    || completed
+    || generatingPlan
+    || providerConnection !== "connected";
   elements.pause.disabled = !started || generatingPlan;
   elements.pause.textContent = paused ? "계속하기" : "일시정지";
-  elements.restart.disabled = !stepCount || generatingPlan;
+  elements.restart.disabled = !stepCount || generatingPlan || completed;
   elements.stop.disabled = !started || generatingPlan;
-  elements.start.textContent = started
+  elements.start.textContent = completed ? "완료되었습니다" : started
     ? "현재 단계 다시 표시"
-    : completed ? "가이드 다시 시작" : "AI 가이드 시작";
+    : "AI 가이드 시작";
 
   if (!started || paused) return;
   const result = await sendOverlayCommand("show");
@@ -382,6 +427,7 @@ function sendOverlayCommand(command, tabId = activePlan?.tabId) {
     step: activePlan?.steps[currentStep],
     stepNumber: currentStep + 1,
     stepCount: activePlan?.steps.length ?? 0,
+    coordinateSpace: activePlan?.coordinateSpace ?? "viewport",
     tabId
   }).catch((error) => ({ ok: false, error: error.message }));
 }
@@ -392,27 +438,136 @@ function announce(message) {
 
 async function selectProvider(provider) {
   const info = getProviderInfo(provider);
-  const permitted = await chrome.permissions.request({ origins: [info.origin] });
-  if (!permitted) {
-    announce(`${info.name} 사이트 접근 권한이 없어 선택하지 않았습니다.`);
+  if (!info) return;
+  if (selectedProvider === provider) {
+    await refreshProviderConnection(provider, true);
     return;
   }
-  await chrome.storage.local.set({ provider });
-  selectedProvider = provider;
+
+  const previousProvider = getProviderInfo(selectedProvider);
+  const previousConnection = providerConnection;
+  pendingProvider = provider;
+  providerConnection = "switching";
   renderProvider();
-  announce(`${info.name}을 선택했습니다. 계획 요청 시 현재 화면과 목표가 해당 사이트로 전송됩니다.`);
+  let permitted;
+  try {
+    permitted = await chrome.permissions.request({ origins: [info.origin] });
+  } catch (error) {
+    pendingProvider = null;
+    providerConnection = previousConnection;
+    renderProvider();
+    throw error;
+  }
+  if (!permitted) {
+    pendingProvider = null;
+    providerConnection = previousConnection;
+    renderProvider();
+    announce(`${info.name} 사이트 접근 권한이 없어 연결하지 않았습니다.`);
+    return;
+  }
+
+  if (previousProvider) {
+    providerConnection = "disconnecting";
+    renderProvider();
+    let oldPermissionRemoved = false;
+    try {
+      await chrome.permissions.remove({ origins: [previousProvider.origin] });
+      oldPermissionRemoved = !(await chrome.permissions.contains({ origins: [previousProvider.origin] }));
+      if (!oldPermissionRemoved) throw new Error(`${previousProvider.name} 사이트 권한을 해제하지 못했습니다.`);
+      await chrome.storage.local.remove("provider");
+      selectedProvider = null;
+      providerConnection = "disconnected";
+      renderProvider();
+    } catch (error) {
+      pendingProvider = null;
+      if (oldPermissionRemoved) {
+        selectedProvider = null;
+        providerConnection = "disconnected";
+      } else {
+        providerConnection = previousConnection;
+      }
+      try {
+        await chrome.permissions.remove({ origins: [info.origin] });
+      } catch (cleanupError) {
+        announce(`${error.message} 새 사이트 권한도 해제하지 못했습니다: ${cleanupError.message}`);
+      }
+      renderProvider();
+      throw error;
+    }
+    announce(`${previousProvider.name} 연결을 끊었습니다. ${info.name}에 연결합니다.`);
+  }
+
+  try {
+    await chrome.storage.local.set({ provider });
+  } catch (error) {
+    pendingProvider = null;
+    selectedProvider = null;
+    providerConnection = "disconnected";
+    try {
+      await chrome.permissions.remove({ origins: [info.origin] });
+    } catch (cleanupError) {
+      announce(`${error.message} 새 사이트 권한도 해제하지 못했습니다: ${cleanupError.message}`);
+    }
+    renderProvider();
+    throw error;
+  }
+  selectedProvider = provider;
+  pendingProvider = null;
+  providerConnection = "connecting";
+  renderProvider();
+  await refreshProviderConnection(provider, true);
+}
+
+async function refreshProviderConnection(provider, notify = false) {
+  if (!getProviderInfo(provider)) return;
+  providerConnection = "connecting";
+  renderProvider();
+  try {
+    const result = await chrome.runtime.sendMessage({
+      type: "navigator:check-provider",
+      provider
+    });
+    if (selectedProvider !== provider) return;
+    if (!result?.ok) throw new Error(result?.error || "AI 연결 상태를 확인하지 못했습니다.");
+
+    providerConnection = result.response?.connected ? "connected" : "disconnected";
+    renderProvider();
+    if (notify) {
+      announce(providerConnection === "connected"
+        ? `${getProviderInfo(provider).name} AI 입력창 연결됨.`
+        : `${getProviderInfo(provider).name} 입력창을 찾지 못했습니다. 로그인 상태와 AI 사이트를 확인해 주세요.`);
+    }
+  } catch (error) {
+    if (selectedProvider !== provider) return;
+    providerConnection = "disconnected";
+    renderProvider();
+    if (notify) announce(`${getProviderInfo(provider).name} 연결 확인 실패: ${error.message}`);
+  }
 }
 
 function renderProvider() {
   const provider = getProviderInfo(selectedProvider);
+  const pending = getProviderInfo(pendingProvider);
+  const busy = generatingPlan
+    || providerConnection === "connecting"
+    || providerConnection === "disconnecting"
+    || providerConnection === "switching";
   elements.providerGemini.setAttribute("aria-pressed", String(selectedProvider === "gemini"));
   elements.providerChatGPT.setAttribute("aria-pressed", String(selectedProvider === "chatgpt"));
-  elements.providerStatus.textContent = provider ? `${provider.name} 선택됨 · 사이트 연결 미확인` : "선택 안 됨";
-  elements.providerGemini.disabled = generatingPlan;
-  elements.providerChatGPT.disabled = generatingPlan;
-  elements.openAI.disabled = generatingPlan || !provider;
-  elements.disconnect.disabled = generatingPlan || !provider;
-  elements.generatePlan.disabled = generatingPlan || !provider || !elements.goal.value.trim();
+  elements.providerStatus.textContent = !provider
+    ? pending ? `${pending.name} 연결 준비 중…` : "연결 끊김"
+    : providerConnection === "connected" ? `${provider.name} 입력창 연결됨`
+      : providerConnection === "connecting" ? `${provider.name} 연결 확인 중…`
+        : providerConnection === "disconnecting" ? `${provider.name} 연결 해제 중…`
+          : providerConnection === "switching" ? `${provider.name} 변경 중…`
+          : `${provider.name} 연결 끊김`;
+  elements.providerGemini.disabled = busy;
+  elements.providerChatGPT.disabled = busy;
+  elements.openAI.disabled = busy || !provider;
+  elements.checkConnection.disabled = busy || !provider;
+  elements.disconnect.disabled = busy || !provider;
+  elements.generatePlan.disabled = busy || providerConnection !== "connected" || !elements.goal.value.trim();
+  elements.checkProgress.disabled = busy || !activePlan?.steps.length || completed || providerConnection !== "connected";
 }
 
 function renderPlan(plan) {
@@ -421,6 +576,8 @@ function renderPlan(plan) {
   if (!plan) return;
 
   elements.planTitle.textContent = plan.task;
+  elements.planStatus.textContent = plan.status_message
+    || (plan.completed ? "AI가 목표가 완료된 것을 확인했습니다." : `${plan.steps.length}개의 다음 단계가 준비되었습니다.`);
   for (const step of plan.steps) {
     const item = document.createElement("li");
     const goal = document.createElement("strong");
@@ -474,27 +631,166 @@ async function saveConversation(record) {
   renderConversationHistory();
 }
 
-async function applyPlanResponse(response, tabId) {
-  const plan = AINavigatorWorkflow.parsePlanResponse(response);
+async function checkProgress() {
+  if (!activePlan?.steps.length || activePlan.completed) return;
+  if (!getProviderInfo(selectedProvider)) {
+    announce("진행 상황을 확인하려면 먼저 Gemini 또는 ChatGPT를 연결하세요.");
+    return;
+  }
+  if (providerConnection !== "connected") {
+    announce("AI 입력창 연결을 확인한 뒤 다시 진행 상황을 요청해 주세요.");
+    return;
+  }
+
+  const previousPlan = activePlan;
+  const previousStarted = started;
+  const previousPaused = paused;
+  const requestedGoal = elements.goal.value.trim();
+  const requestedProvider = selectedProvider;
+  const prompt = AINavigatorWorkflow.buildProgressPrompt(
+    requestedGoal,
+    previousPlan.steps,
+    currentStep,
+    elements.progressQuestion.value
+  );
+  generatingPlan = true;
+  started = false;
+  paused = false;
+  renderApplyButton();
+  render();
+  renderProvider();
+  announce("현재 페이지를 다시 캡처해 진행 상황과 완료 여부를 AI에 확인하고 있습니다.");
+
+  try {
+    const removed = await sendOverlayCommand("remove", previousPlan.tabId);
+    if (!removed.ok) throw new Error(`기존 가이드를 정리하지 못했습니다: ${removed.error}`);
+
+    const [pageTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    if (typeof pageTab?.id !== "number" || pageTab.id !== previousPlan.tabId
+      || !Number.isInteger(pageTab.windowId)) {
+      throw new Error("처음 계획을 만든 웹페이지로 돌아간 뒤 다시 확인해 주세요.");
+    }
+
+    const capture = await AINavigatorScreenshot.captureFullPage(
+      pageTab.id,
+      pageTab.windowId,
+      (tileCount) => announce(`진행 확인용 페이지 캡처 중 · ${tileCount}개 구간을 촬영했습니다.`)
+    );
+    elements.captureImage.src = capture.screenshot;
+    elements.capturePreview.hidden = false;
+    responseCoordinateSpace = "page";
+
+    const result = await chrome.runtime.sendMessage({
+      type: "navigator:generate-plan",
+      provider: requestedProvider,
+      prompt,
+      pageTabId: pageTab.id,
+      screenshot: capture.screenshot
+    });
+    if (!result?.ok) throw new Error(result?.error || "AI에서 진행 상황을 확인하지 못했습니다.");
+    if (elements.goal.value.trim() !== requestedGoal || activePlan !== previousPlan) {
+      throw new Error("요청 중 작업 목표가 바뀌어 받은 진행 안내를 적용하지 않았습니다.");
+    }
+    if (selectedProvider !== requestedProvider) {
+      throw new Error("요청 중 AI 제공자가 바뀌어 받은 진행 안내를 적용하지 않았습니다.");
+    }
+
+    elements.planResponse.value = result.response.response;
+    responseTabId = result.response.tabId;
+    renderApplyButton();
+    await chrome.storage.local.set({
+      planResponse: elements.planResponse.value,
+      responseTabId,
+      responseCoordinateSpace
+    });
+    let historyError = null;
+    try {
+      await saveConversation({
+        createdAt: Date.now(),
+        provider: requestedProvider,
+        goal: requestedGoal,
+        prompt,
+        response: elements.planResponse.value
+      });
+    } catch (error) {
+      historyError = error;
+    }
+    await applyPlanResponse(
+      elements.planResponse.value,
+      responseTabId,
+      responseCoordinateSpace,
+      true
+    );
+    elements.progressQuestion.value = "";
+    if (historyError) {
+      announce(`진행 안내는 적용했지만 대화 기록을 저장하지 못했습니다: ${historyError.message}`);
+    }
+  } catch (error) {
+    let message = error.message;
+    if (activePlan === previousPlan) {
+      started = previousStarted;
+      paused = previousPaused;
+      if (previousStarted && !previousPaused) {
+        const restored = await sendOverlayCommand("show", previousPlan.tabId);
+        if (!restored.ok) {
+          message += ` 기존 가이드도 복원하지 못했습니다: ${restored.error}`;
+        }
+      }
+    }
+    announce(`진행 상황을 확인하지 못했습니다: ${message}`);
+  } finally {
+    generatingPlan = false;
+    renderApplyButton();
+    render();
+    renderProvider();
+  }
+}
+
+async function applyPlanResponse(
+  response,
+  tabId,
+  coordinateSpace = responseCoordinateSpace,
+  continuingPlan = false,
+  maxBatchSteps = 3
+) {
+  const plan = AINavigatorWorkflow.parsePlanResponse(response, maxBatchSteps);
+  let retainedStepCount = 0;
+  if (continuingPlan && activePlan) {
+    const merged = AINavigatorWorkflow.mergeProgressSteps(activePlan.steps, currentStep, plan);
+    plan.steps = merged.steps;
+    retainedStepCount = merged.retainedStepCount;
+  }
   if (Number.isInteger(tabId)) plan.tabId = tabId;
+  plan.coordinateSpace = coordinateSpace === "page" ? "page" : "viewport";
   await chrome.storage.local.set({
     plan,
     planResponse: response,
-    responseTabId: Number.isInteger(tabId) ? tabId : null
+    responseTabId: Number.isInteger(tabId) ? tabId : null,
+    responseCoordinateSpace: plan.coordinateSpace
   });
   activePlan = plan;
   responseTabId = Number.isInteger(tabId) ? tabId : null;
-  currentStep = 0;
-  started = false;
+  currentStep = plan.completed
+    ? Math.max(0, plan.steps.length - 1)
+    : continuingPlan ? retainedStepCount : 0;
+  started = continuingPlan && !plan.completed;
   paused = false;
-  completed = false;
+  completed = plan.completed;
   renderPlan(plan);
   await render();
-  announce(`"${plan.task}" 계획을 적용했습니다. ${plan.steps.length}개 단계가 준비되었습니다.`);
+  if (plan.completed) {
+    playChime(true);
+    announce(`"${plan.task}" 목표가 완료되었습니다. AI가 현재 화면으로 완료를 확인했습니다.`);
+  } else if (continuingPlan) {
+    playChime(false);
+    announce(`AI가 현재 화면을 확인했습니다. ${plan.steps.length - retainedStepCount}개의 다음 단계를 준비했습니다.`);
+  } else {
+    announce(plan.status_message || `"${plan.task}" 다음 ${plan.steps.length}개 단계가 준비되었습니다.`);
+  }
 }
 
 function renderApplyButton() {
-  elements.applyPlan.disabled = !elements.planResponse.value.trim();
+  elements.applyPlan.disabled = generatingPlan || !elements.planResponse.value.trim();
 }
 
 async function copyPlanPrompt() {

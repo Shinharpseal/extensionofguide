@@ -257,8 +257,9 @@ textarea:focus {
 
 .provider-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   margin-bottom: 6px;
 }
 
@@ -347,6 +348,12 @@ textarea:focus {
   font-size: 18px;
 }
 
+.plan-preview > p {
+  margin: 0 0 9px;
+  color: #596372;
+  font-size: 12px;
+}
+
 .plan-preview ol {
   margin: 0;
   padding-left: 20px;
@@ -372,6 +379,25 @@ textarea:focus {
   color: #697382;
   line-height: 1.6;
   white-space: pre-line;
+}
+
+.progress-check {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid #eceef1;
+}
+
+.progress-check .field-label {
+  margin-top: 0;
+}
+
+.progress-check #progress-question {
+  font-family: inherit;
+  font-size: 12px;
+}
+
+.progress-check .button {
+  margin-top: 8px;
 }
 
 [hidden] {
