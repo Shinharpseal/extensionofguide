@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
   "name": "AI Navigator",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "웹페이지 위에 단계별 테스트 가이드를 표시합니다.",
   "minimum_chrome_version": "116",
-  "permissions": ["activeTab", "scripting", "sidePanel", "storage"],
+  "permissions": ["activeTab", "scripting", "sidePanel", "storage", "clipboardWrite"],
   "background": {
     "service_worker": "background.js"
   },

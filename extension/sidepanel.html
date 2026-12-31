@@ -11,7 +11,7 @@
       <header class="topbar">
         <a class="brand" href="#" aria-label="AI Navigator 홈">
           <img src="assets/brand.svg" alt="navigator." width="124" height="28">
-          <span class="version">v0.1</span>
+          <span class="version">v0.2</span>
         </a>
         <button class="icon-button" id="reset-button" type="button" aria-label="초기화" title="초기화">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8m0-5v5h5"/><path d="M12 7v5l3 2"/></svg>
@@ -36,20 +36,44 @@
 
         <section class="ai-section" aria-labelledby="providers-label">
           <div class="section-heading">
-            <h2 id="providers-label">AI 연결</h2>
-            <span class="status-text">준비 중</span>
+            <h2 id="providers-label">AI 선택</h2>
+            <span class="status-text" id="provider-status">선택 안 됨</span>
           </div>
-          <p class="field-note">Gemini와 ChatGPT 연동은 아직 준비 중입니다. 지금은 샘플 가이드를 사용할 수 있어요.</p>
+          <div class="provider-options" role="group" aria-label="AI 엔진 선택">
+            <button class="provider-button" id="provider-gemini" type="button" aria-pressed="false">Gemini</button>
+            <button class="provider-button" id="provider-chatgpt" type="button" aria-pressed="false">ChatGPT</button>
+          </div>
+          <div class="provider-actions">
+            <button class="button button-secondary" id="open-ai-button" type="button" disabled>AI 웹사이트 열기</button>
+            <button class="text-button" id="disconnect-button" type="button" disabled>선택 해제</button>
+          </div>
+          <p class="field-note">AI 사이트는 새 탭에서 직접 사용합니다. 로그인, 요청 전송, 응답 복사는 사용자가 수행하며 AI Navigator가 사이트의 대화나 로그인 정보를 읽지 않습니다.</p>
         </section>
 
-        <button class="button button-secondary analyze-button" id="analyze-button" type="button" disabled>
-          작업 분석 <span class="coming-soon">준비 중</span>
-        </button>
+        <section class="workflow-section" aria-labelledby="workflow-title">
+          <div class="section-heading">
+            <h2 id="workflow-title">작업 순서 생성</h2>
+            <span class="status-text">직접 복사·붙여넣기</span>
+          </div>
+          <button class="button button-secondary workflow-button" id="build-plan-prompt-button" type="button" disabled>
+            AI에게 계획 요청문 만들기
+          </button>
+          <label class="field-label" for="plan-prompt">요청문</label>
+          <textarea id="plan-prompt" rows="7" readonly hidden></textarea>
+          <button class="text-button copy-button" id="copy-plan-prompt-button" type="button" hidden>요청문 복사</button>
+          <label class="field-label" for="plan-response">AI 응답(JSON)</label>
+          <textarea id="plan-response" rows="6" maxlength="50000" placeholder="AI가 반환한 JSON을 붙여 넣으세요."></textarea>
+          <button class="button button-primary workflow-button" id="apply-plan-button" type="button">계획 검증 및 적용</button>
+          <div class="plan-preview" id="plan-preview" hidden>
+            <h3 id="plan-title"></h3>
+            <ol id="plan-steps"></ol>
+          </div>
+        </section>
 
         <section class="tutorial-card" aria-labelledby="tutorial-title">
           <div class="tutorial-heading">
             <div>
-              <p class="eyebrow">테스트 가이드</p>
+              <p class="eyebrow">샘플 가이드 미리보기</p>
               <h2 id="tutorial-title">화면에서 따라 하기</h2>
             </div>
             <span class="step-counter" id="step-counter">1 / 3</span>
@@ -88,9 +112,10 @@
 
       <footer>
         <span class="footer-dot" aria-hidden="true"></span>
-        <span>자체 AI API 없음 · 외부 전송 없음</span>
+        <span>자체 AI API 없음 · AI 전송은 사용자가 직접 수행</span>
       </footer>
     </div>
+    <script src="workflow.js"></script>
     <script src="sidepanel.js"></script>
   </body>
 </html>
