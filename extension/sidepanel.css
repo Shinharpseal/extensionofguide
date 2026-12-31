@@ -302,10 +302,21 @@ textarea:focus {
 
 .capture-preview span {
   display: block;
-  margin-bottom: 6px;
   color: #596372;
   font-size: 12px;
   font-weight: 600;
+}
+
+.capture-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.capture-preview-header .text-button {
+  flex: 0 0 auto;
 }
 
 .capture-preview img {

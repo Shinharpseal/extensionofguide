@@ -60,9 +60,12 @@
           <button class="button button-secondary workflow-button" id="build-plan-prompt-button" type="button" disabled>
             전체 페이지 캡처와 함께 AI에게 계획 요청
           </button>
-          <p class="field-note privacy-note">계획 요청 또는 진행 확인을 누르면 현재 웹페이지 전체를 세로로 캡처해 목표와 함께 선택한 AI 사이트로 전송합니다. 페이지를 스크롤하며 촬영하므로 민감한 내용이 없는지 먼저 확인하세요. 캡처 이미지는 저장하지 않습니다.</p>
+          <p class="field-note privacy-note">계획 요청 또는 진행 확인을 누르면 현재 웹페이지 전체를 세로로 캡처해 목표와 함께 선택한 AI 사이트로 전송합니다. 최신 캡처 1장은 이 기기의 확장 프로그램 저장소에 보관되며, 새 캡처로 교체하거나 직접 삭제할 수 있습니다. 민감한 내용이 없는지 먼저 확인하세요.</p>
           <div class="capture-preview" id="capture-preview" hidden>
-            <span>AI로 보낼 전체 페이지</span>
+            <div class="capture-preview-header">
+              <span id="capture-status">저장된 전체 페이지 캡처</span>
+              <button class="text-button" id="delete-capture-button" type="button">캡처 삭제</button>
+            </div>
             <img id="capture-image" alt="AI에 전송할 화면 캡처 미리보기">
           </div>
           <label class="field-label" for="plan-prompt">요청문</label>
@@ -143,6 +146,7 @@
     <script src="workflow.js"></script>
     <script src="conversation-history.js"></script>
     <script src="page-capture.js"></script>
+    <script src="screenshot-storage.js"></script>
     <script src="sidepanel.js"></script>
   </body>
 </html>

@@ -1,14 +1,19 @@
-if (window.__aiNavigatorBridgeVersion !== "0.3.1") {
-  window.__aiNavigatorBridgeVersion = "0.3.1";
+if (window.__aiNavigatorBridgeVersion !== "0.3.2") {
+  if (window.__aiNavigatorBridgeListener) {
+    chrome.runtime.onMessage.removeListener(window.__aiNavigatorBridgeListener);
+  }
+  window.__aiNavigatorBridgeVersion = "0.3.2";
 
-  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  const bridgeListener = (message, _sender, sendResponse) => {
     if (message?.type !== "navigator:ai-request") return false;
 
     handleAIRequest(message)
       .then((response) => sendResponse({ ok: true, response }))
       .catch((error) => sendResponse({ ok: false, error: error.message }));
     return true;
-  });
+  };
+  window.__aiNavigatorBridgeListener = bridgeListener;
+  chrome.runtime.onMessage.addListener(bridgeListener);
 
   async function handleAIRequest({ provider, prompt, screenshot }) {
     if (!isExpectedProvider(provider) || typeof prompt !== "string"
@@ -24,7 +29,7 @@ if (window.__aiNavigatorBridgeVersion !== "0.3.1") {
     const previousResponses = findResponses();
     const responseCount = previousResponses.length;
     const previousResponse = previousResponses.at(-1)?.innerText.trim() ?? "";
-    await attachScreenshot(screenshot);
+    await attachScreenshot(screenshot, composer);
     composer = await waitForComposer();
     setComposerText(composer, prompt);
     const sendButton = await waitForSendButton(composer);
@@ -61,15 +66,22 @@ if (window.__aiNavigatorBridgeVersion !== "0.3.1") {
       if (!setter) throw new Error("AI 요청문을 입력할 수 없습니다.");
       setter.call(composer, text);
       composer.dispatchEvent(new Event("input", { bubbles: true }));
-      return;
+    } else {
+      const inserted = typeof document.execCommand === "function"
+        && document.execCommand("insertText", false, text);
+      if (!inserted || getComposerText(composer).trim() !== text.trim()) {
+        composer.replaceChildren(document.createTextNode(text));
+        composer.dispatchEvent(new InputEvent("input", {
+          bubbles: true,
+          inputType: "insertText",
+          data: text
+        }));
+      }
     }
 
-    composer.replaceChildren(document.createTextNode(text));
-    composer.dispatchEvent(new InputEvent("input", {
-      bubbles: true,
-      inputType: "insertText",
-      data: text
-    }));
+    if (getComposerText(composer).trim() !== text.trim()) {
+      throw new Error("AI 요청문이 입력창에 반영되지 않았습니다. 입력창 상태를 확인해 주세요.");
+    }
   }
 
   async function waitForComposer() {
@@ -88,14 +100,11 @@ if (window.__aiNavigatorBridgeVersion !== "0.3.1") {
       : composer.innerText ?? composer.textContent ?? "";
   }
 
-  async function attachScreenshot(dataUrl) {
+  async function attachScreenshot(dataUrl, composer) {
     const deadline = Date.now() + 20000;
     let input;
     while (Date.now() < deadline) {
-      const inputs = queryAllDeep('input[type="file"]').filter((candidate) => !candidate.disabled);
-      input = inputs.find((candidate) => (
-        !candidate.accept || /image|\*|\.png|\.jpe?g/i.test(candidate.accept)
-      ));
+      input = findAttachmentInput(composer);
       if (input) break;
       await wait(500);
     }
@@ -119,6 +128,21 @@ if (window.__aiNavigatorBridgeVersion !== "0.3.1") {
     await waitForAttachment(previousPreviewCount);
   }
 
+  function findAttachmentInput(composer) {
+    let container = composer;
+    for (let depth = 0; container && depth < 8; depth += 1) {
+      const input = queryAllDeep('input[type="file"]', container).find(isImageFileInput);
+      if (input) return input;
+      container = container.parentElement ?? container.getRootNode?.().host ?? null;
+    }
+    return queryAllDeep('input[type="file"]').find(isImageFileInput);
+  }
+
+  function isImageFileInput(input) {
+    return !input.disabled
+      && (!input.accept || /image|\*|\.png|\.jpe?g/i.test(input.accept));
+  }
+
   async function waitForAttachment(previousPreviewCount) {
     const deadline = Date.now() + 20000;
     while (Date.now() < deadline) {
@@ -133,11 +157,13 @@ if (window.__aiNavigatorBridgeVersion !== "0.3.1") {
       'img[src^="blob:"]',
       'img[src^="data:image/"]',
       '[data-testid*="attachment"]',
+      '[data-test-id*="attachment"]',
       '[aria-label*="Remove attachment" i]',
-      '[aria-label*="Remove image" i]'
+      '[aria-label*="Remove image" i]',
+      '[data-testid*="file"]',
+      '[data-test-id*="file"]'
     ];
-    let nodes = selectors.flatMap((selector) => [...document.querySelectorAll(selector)]);
-    if (!nodes.length) nodes = selectors.flatMap((selector) => queryAllDeep(selector));
+    const nodes = selectors.flatMap((selector) => queryAllDeep(selector));
     return [...new Set(nodes)].filter(isVisible);
   }
 
@@ -180,8 +206,7 @@ if (window.__aiNavigatorBridgeVersion !== "0.3.1") {
       "message-content",
       '[data-test-id="model-response"]'
     ];
-    let nodes = selectors.flatMap((selector) => [...document.querySelectorAll(selector)]);
-    if (!nodes.length) nodes = selectors.flatMap((selector) => queryAllDeep(selector));
+    const nodes = selectors.flatMap((selector) => queryAllDeep(selector));
     return [...new Set(nodes)].filter((node) => isVisible(node) && node.innerText.trim());
   }
 
@@ -190,7 +215,13 @@ if (window.__aiNavigatorBridgeVersion !== "0.3.1") {
     const roots = [root];
     while (roots.length) {
       const currentRoot = roots.pop();
+      if (currentRoot instanceof Element && currentRoot.matches(selector)) {
+        nodes.push(currentRoot);
+      }
       nodes.push(...currentRoot.querySelectorAll(selector));
+      if (currentRoot instanceof Element && currentRoot.shadowRoot) {
+        roots.push(currentRoot.shadowRoot);
+      }
       for (const element of currentRoot.querySelectorAll("*")) {
         if (element.shadowRoot) roots.push(element.shadowRoot);
       }
@@ -206,9 +237,9 @@ if (window.__aiNavigatorBridgeVersion !== "0.3.1") {
     while (Date.now() < deadline) {
       const responses = findResponses();
       const latest = responses.at(-1)?.innerText.trim() ?? "";
-      const generating = [...document.querySelectorAll(
+      const generating = queryAllDeep(
         '[data-testid="stop-button"], button[aria-label*="Stop generating" i], button[aria-label*="Stop response" i], button[aria-label="Stop" i], button[aria-label*="응답 중지"]'
-      )].some(isVisible);
+      ).some(isVisible);
       const newResponse = responses.length > previousCount || (latest && latest !== previousResponse);
 
       if (newResponse && latest && !generating) {

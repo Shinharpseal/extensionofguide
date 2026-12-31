@@ -13,7 +13,9 @@ const elements = {
   planResponse: document.querySelector("#plan-response"),
   applyPlan: document.querySelector("#apply-plan-button"),
   capturePreview: document.querySelector("#capture-preview"),
+  captureStatus: document.querySelector("#capture-status"),
   captureImage: document.querySelector("#capture-image"),
+  deleteCapture: document.querySelector("#delete-capture-button"),
   planPreview: document.querySelector("#plan-preview"),
   planTitle: document.querySelector("#plan-title"),
   planStatus: document.querySelector("#plan-status"),
@@ -81,6 +83,12 @@ async function initialize() {
   renderProvider();
   renderPlan(activePlan);
   renderConversationHistory();
+  try {
+    const latestCapture = await AINavigatorScreenshotStorage.getLatest();
+    if (latestCapture) displayCapture(latestCapture);
+  } catch (error) {
+    announce(`저장된 캡처를 불러오지 못했습니다: ${error.message}`);
+  }
   render();
   if (getProviderInfo(selectedProvider)) {
     refreshProviderConnection(selectedProvider);
@@ -155,8 +163,6 @@ elements.generatePlan.addEventListener("click", async () => {
   elements.planResponse.value = "";
   elements.progressQuestion.value = "";
   responseTabId = null;
-  elements.capturePreview.hidden = true;
-  elements.captureImage.removeAttribute("src");
   renderApplyButton();
   try {
     if (previousTabId !== undefined) {
@@ -174,8 +180,8 @@ elements.generatePlan.addEventListener("click", async () => {
     );
     const screenshot = capture.screenshot;
     responseCoordinateSpace = "page";
-    elements.captureImage.src = screenshot;
-    elements.capturePreview.hidden = false;
+    displayCapture({ screenshot, createdAt: Date.now() }, false);
+    displayCapture(await AINavigatorScreenshotStorage.saveLatest(screenshot));
     const result = await chrome.runtime.sendMessage({
       type: "navigator:generate-plan",
       provider: requestedProvider,
@@ -226,6 +232,16 @@ elements.generatePlan.addEventListener("click", async () => {
 
 elements.planResponse.addEventListener("input", renderApplyButton);
 elements.checkProgress.addEventListener("click", () => checkProgress());
+elements.deleteCapture.addEventListener("click", async () => {
+  try {
+    await AINavigatorScreenshotStorage.clearLatest();
+    elements.captureImage.removeAttribute("src");
+    elements.capturePreview.hidden = true;
+    announce("저장된 캡처를 삭제했습니다.");
+  } catch (error) {
+    announce(`저장된 캡처를 삭제하지 못했습니다: ${error.message}`);
+  }
+});
 elements.clearHistory.addEventListener("click", async () => {
   try {
     await chrome.storage.local.remove("conversationHistory");
@@ -250,8 +266,6 @@ elements.goal.addEventListener("input", () => {
   saveTimer = setTimeout(() => {
     chrome.storage.local.set({ goal: elements.goal.value.trim() }).catch(showError);
   }, 250);
-  elements.capturePreview.hidden = true;
-  elements.captureImage.removeAttribute("src");
   if (activePlan || responseTabId !== null || elements.planPrompt.value || elements.planResponse.value) {
     const previousTabId = activePlan?.tabId ?? responseTabId;
     activePlan = null;
@@ -265,8 +279,6 @@ elements.goal.addEventListener("input", () => {
     elements.copyPlanPrompt.hidden = true;
     elements.planResponse.value = "";
     elements.progressQuestion.value = "";
-    elements.capturePreview.hidden = true;
-    elements.captureImage.removeAttribute("src");
     renderApplyButton();
     chrome.storage.local.remove([
       "plan", "planResponse", "responseTabId", "responseCoordinateSpace"
@@ -676,8 +688,8 @@ async function checkProgress() {
       pageTab.windowId,
       (tileCount) => announce(`진행 확인용 페이지 캡처 중 · ${tileCount}개 구간을 촬영했습니다.`)
     );
-    elements.captureImage.src = capture.screenshot;
-    elements.capturePreview.hidden = false;
+    displayCapture({ screenshot: capture.screenshot, createdAt: Date.now() }, false);
+    displayCapture(await AINavigatorScreenshotStorage.saveLatest(capture.screenshot));
     responseCoordinateSpace = "page";
 
     const result = await chrome.runtime.sendMessage({
@@ -791,6 +803,15 @@ async function applyPlanResponse(
 
 function renderApplyButton() {
   elements.applyPlan.disabled = generatingPlan || !elements.planResponse.value.trim();
+}
+
+function displayCapture(record, saved = true) {
+  elements.captureImage.src = record.screenshot;
+  const timestamp = new Date(record.createdAt).toLocaleString();
+  elements.captureStatus.textContent = saved
+    ? `저장된 전체 페이지 캡처 · ${timestamp}`
+    : `이번 전체 페이지 캡처 · ${timestamp}`;
+  elements.capturePreview.hidden = false;
 }
 
 async function copyPlanPrompt() {
