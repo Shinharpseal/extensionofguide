@@ -4,7 +4,7 @@
   "version": "0.3.0",
   "description": "웹페이지 위에 단계별 테스트 가이드를 표시합니다.",
   "minimum_chrome_version": "116",
-  "permissions": ["activeTab", "scripting", "sidePanel", "storage"],
+  "permissions": ["activeTab", "scripting", "sidePanel", "storage", "clipboardWrite"],
   "optional_host_permissions": [
     "https://gemini.google.com/*",
     "https://chatgpt.com/*"

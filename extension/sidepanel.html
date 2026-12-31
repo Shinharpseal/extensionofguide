@@ -55,10 +55,16 @@
             <h2 id="workflow-title">화면 기반 작업 순서</h2>
             <span class="status-text">목표 + 현재 화면</span>
           </div>
-          <button class="button button-secondary workflow-button" id="generate-plan-button" type="button" disabled>
-            화면 캡처하고 AI 계획 받기
+          <button class="button button-secondary workflow-button" id="build-plan-prompt-button" type="button" disabled>
+            화면 캡처와 함께 AI에게 계획 요청
           </button>
           <p class="field-note privacy-note">누르면 현재 웹페이지 화면과 목표가 선택한 AI 사이트로 전송됩니다. 민감한 정보가 보이지 않는지 먼저 확인하세요. 확장 프로그램은 캡처 이미지를 저장하지 않습니다.</p>
+          <label class="field-label" for="plan-prompt">요청문</label>
+          <textarea id="plan-prompt" rows="7" readonly hidden></textarea>
+          <button class="text-button copy-button" id="copy-plan-prompt-button" type="button" hidden>요청문 복사</button>
+          <label class="field-label" for="plan-response">AI 응답(JSON)</label>
+          <textarea id="plan-response" rows="6" maxlength="50000" placeholder="AI 응답이 자동으로 표시됩니다."></textarea>
+          <button class="button button-primary workflow-button" id="apply-plan-button" type="button">계획 검증 및 적용</button>
           <div class="plan-preview" id="plan-preview" hidden>
             <h3 id="plan-title"></h3>
             <ol id="plan-steps"></ol>

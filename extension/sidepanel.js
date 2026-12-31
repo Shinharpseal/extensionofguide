@@ -6,7 +6,11 @@ const elements = {
   providerChatGPT: document.querySelector("#provider-chatgpt"),
   openAI: document.querySelector("#open-ai-button"),
   disconnect: document.querySelector("#disconnect-button"),
-  generatePlan: document.querySelector("#generate-plan-button"),
+  generatePlan: document.querySelector("#build-plan-prompt-button"),
+  planPrompt: document.querySelector("#plan-prompt"),
+  copyPlanPrompt: document.querySelector("#copy-plan-prompt-button"),
+  planResponse: document.querySelector("#plan-response"),
+  applyPlan: document.querySelector("#apply-plan-button"),
   planPreview: document.querySelector("#plan-preview"),
   planTitle: document.querySelector("#plan-title"),
   planSteps: document.querySelector("#plan-steps"),
@@ -31,24 +35,28 @@ let paused = false;
 let completed = false;
 let selectedProvider = null;
 let activePlan = null;
+let responseTabId = null;
 let generatingPlan = false;
 let saveTimer;
 
 initialize().catch(showError);
 
 async function initialize() {
-  const saved = await chrome.storage.local.get(["goal", "provider", "plan"]);
+  const saved = await chrome.storage.local.get(["goal", "provider", "plan", "planResponse", "responseTabId"]);
   elements.goal.value = saved.goal ?? "";
+  elements.planResponse.value = saved.planResponse ?? "";
+  responseTabId = Number.isInteger(saved.responseTabId) ? saved.responseTabId : null;
   selectedProvider = saved.provider ?? null;
   if (saved.plan) {
     try {
       activePlan = AINavigatorWorkflow.parsePlanResponse(JSON.stringify(saved.plan));
       if (Number.isInteger(saved.plan.tabId)) activePlan.tabId = saved.plan.tabId;
     } catch (error) {
-      await chrome.storage.local.remove("plan");
+      await chrome.storage.local.remove(["plan", "planResponse", "responseTabId"]);
       announce(`저장된 계획 형식이 이전 버전이어서 지웠습니다. 새 계획을 만들어 주세요. (${error.message})`);
     }
   }
+  renderApplyButton();
   renderProvider();
   renderPlan(activePlan);
   render();
@@ -82,6 +90,8 @@ elements.disconnect.addEventListener("click", async () => {
   }
 });
 
+elements.copyPlanPrompt.addEventListener("click", copyPlanPrompt);
+
 elements.generatePlan.addEventListener("click", async () => {
   if (!getProviderInfo(selectedProvider)) {
     announce("먼저 Gemini 또는 ChatGPT를 선택하세요.");
@@ -102,6 +112,13 @@ elements.generatePlan.addEventListener("click", async () => {
   announce("현재 화면을 캡처해 선택한 AI에 전송하고 응답을 기다리는 중입니다.");
   const requestedGoal = elements.goal.value.trim();
   const requestedProvider = selectedProvider;
+  const prompt = AINavigatorWorkflow.buildPlanPrompt(requestedGoal);
+  elements.planPrompt.value = prompt;
+  elements.planPrompt.hidden = false;
+  elements.copyPlanPrompt.hidden = false;
+  elements.planResponse.value = "";
+  responseTabId = null;
+  renderApplyButton();
   try {
     if (previousTabId !== undefined) {
       const removed = await sendOverlayCommand("remove", previousTabId);
@@ -114,7 +131,7 @@ elements.generatePlan.addEventListener("click", async () => {
     const result = await chrome.runtime.sendMessage({
       type: "navigator:generate-plan",
       provider: requestedProvider,
-      prompt: AINavigatorWorkflow.buildPlanPrompt(requestedGoal),
+      prompt,
       pageTabId: pageTab.id
     });
     if (!result?.ok) throw new Error(result?.error || "AI에서 계획을 받지 못했습니다.");
@@ -125,17 +142,14 @@ elements.generatePlan.addEventListener("click", async () => {
       throw new Error("요청 중 선택한 AI가 바뀌어 받은 계획을 적용하지 않았습니다. 다시 요청해 주세요.");
     }
 
-    const plan = AINavigatorWorkflow.parsePlanResponse(result.response.response);
-    plan.tabId = result.response.tabId;
-    await chrome.storage.local.set({ plan });
-    activePlan = plan;
-    currentStep = 0;
-    started = false;
-    paused = false;
-    completed = false;
-    renderPlan(plan);
-    await render();
-    announce(`"${plan.task}" 계획을 받았습니다. ${plan.steps.length}개 단계가 준비되었습니다.`);
+    elements.planResponse.value = result.response.response;
+    responseTabId = result.response.tabId;
+    renderApplyButton();
+    await chrome.storage.local.set({
+      planResponse: elements.planResponse.value,
+      responseTabId
+    });
+    await applyPlanResponse(elements.planResponse.value, responseTabId);
   } catch (error) {
     announce(`계획을 만들지 못했습니다: ${error.message}`);
   } finally {
@@ -145,18 +159,30 @@ elements.generatePlan.addEventListener("click", async () => {
   }
 });
 
+elements.planResponse.addEventListener("input", renderApplyButton);
+elements.applyPlan.addEventListener("click", () => {
+  applyPlanResponse(elements.planResponse.value, responseTabId ?? activePlan?.tabId)
+    .catch((error) => announce(`계획을 적용하지 못했습니다: ${error.message}`));
+});
+
 elements.goal.addEventListener("input", () => {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     chrome.storage.local.set({ goal: elements.goal.value.trim() }).catch(showError);
   }, 250);
-  if (activePlan) {
-    const previousTabId = activePlan.tabId;
+  if (activePlan || responseTabId !== null || elements.planPrompt.value || elements.planResponse.value) {
+    const previousTabId = activePlan?.tabId ?? responseTabId;
     activePlan = null;
     started = false;
     paused = false;
     completed = false;
-    chrome.storage.local.remove("plan").catch(showError);
+    responseTabId = null;
+    elements.planPrompt.value = "";
+    elements.planPrompt.hidden = true;
+    elements.copyPlanPrompt.hidden = true;
+    elements.planResponse.value = "";
+    renderApplyButton();
+    chrome.storage.local.remove(["plan", "planResponse", "responseTabId"]).catch(showError);
     renderPlan(null);
     sendOverlayCommand("remove", previousTabId).then((result) => {
       if (!result.ok) announce(result.error);
@@ -244,13 +270,19 @@ elements.reset.addEventListener("click", async () => {
   clearTimeout(saveTimer);
   const previousTabId = activePlan?.tabId;
   try {
-    await chrome.storage.local.remove(["goal", "plan"]);
+    await chrome.storage.local.remove(["goal", "plan", "planResponse", "responseTabId"]);
   } catch (error) {
     showError(error);
     return;
   }
   elements.goal.value = "";
   activePlan = null;
+  responseTabId = null;
+  elements.planPrompt.value = "";
+  elements.planPrompt.hidden = true;
+  elements.copyPlanPrompt.hidden = true;
+  elements.planResponse.value = "";
+  renderApplyButton();
   completed = false;
   renderPlan(null);
   const result = await sendOverlayCommand("remove", previousTabId);
@@ -348,6 +380,38 @@ function renderPlan(plan) {
     detail.textContent = `찾을 요소: ${step.expected_element}\n완료 조건: ${step.completion_condition}`;
     item.append(goal, detail);
     elements.planSteps.append(item);
+  }
+}
+
+async function applyPlanResponse(response, tabId) {
+  const plan = AINavigatorWorkflow.parsePlanResponse(response);
+  if (Number.isInteger(tabId)) plan.tabId = tabId;
+  await chrome.storage.local.set({
+    plan,
+    planResponse: response,
+    responseTabId: Number.isInteger(tabId) ? tabId : null
+  });
+  activePlan = plan;
+  responseTabId = Number.isInteger(tabId) ? tabId : null;
+  currentStep = 0;
+  started = false;
+  paused = false;
+  completed = false;
+  renderPlan(plan);
+  await render();
+  announce(`"${plan.task}" 계획을 적용했습니다. ${plan.steps.length}개 단계가 준비되었습니다.`);
+}
+
+function renderApplyButton() {
+  elements.applyPlan.disabled = !elements.planResponse.value.trim();
+}
+
+async function copyPlanPrompt() {
+  try {
+    await navigator.clipboard.writeText(elements.planPrompt.value);
+    announce("요청문을 복사했습니다.");
+  } catch (error) {
+    announce(`요청문을 복사하지 못했습니다: ${error.message}`);
   }
 }
 
