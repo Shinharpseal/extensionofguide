@@ -116,9 +116,10 @@
             </div>
             <span class="status-text">그때그때 현재 화면 기준</span>
           </div>
-          <button class="button button-secondary workflow-button" id="build-plan-prompt-button" type="button" disabled>
+          <button class="button button-secondary workflow-button" id="build-plan-prompt-button" type="button">
             현재 UI 요소로 AI에게 계획 요청
           </button>
+          <p class="field-note">요청하려면 AI 연결을 확인하고 작업 목표를 입력하세요. 화면 정보는 동의한 뒤에만 전송됩니다.</p>
           <div class="request-loading" id="plan-loading" role="status" aria-live="polite" hidden>
             <span class="loading-spinner" aria-hidden="true"></span>
             <span id="plan-loading-text">현재 화면을 읽어 AI 응답을 가져오는 중입니다.</span>
@@ -238,6 +239,24 @@
         <li><strong>10 · 진행상황 질문</strong><span>단계가 끝나면 진행 질문을 적거나 현재 화면 확인을 눌러 다음 단계를 요청합니다. 화면 정보 동의를 다시 묻습니다.</span></li>
         <li><strong>11 · AI 응답</strong><span>화면 기반 계획 또는 진행 확인 응답을 검토하고, 필요하면 계획 검증 및 적용을 누릅니다.</span></li>
       </ul>
+    </dialog>
+    <dialog class="guide-dialog consent-dialog" id="page-data-consent-dialog" aria-labelledby="page-data-consent-title" aria-describedby="page-data-consent-description">
+      <div class="guide-dialog-heading">
+        <div>
+          <p class="eyebrow">화면 정보 전송 동의</p>
+          <h2 id="page-data-consent-title">계속 진행할까요?</h2>
+        </div>
+      </div>
+      <p class="field-note" id="page-data-consent-description"></p>
+      <ul class="guide-steps">
+        <li><strong>전송되는 정보</strong><span>현재 화면에 보이는 UI 요소의 역할·레이블·짧은 텍스트·위치와 작업 목표 또는 진행 질문입니다.</span></li>
+        <li><strong>제외되는 정보</strong><span>입력란의 값, 비밀번호, 파일 입력, 페이지 URL은 수집하지 않습니다. 화면에 직접 보이는 민감한 내용은 포함될 수 있습니다.</span></li>
+        <li><strong>거부할 경우</strong><span>화면을 읽거나 해당 요청을 진행하지 않습니다. 다음에 다시 요청하면 동의를 다시 선택할 수 있습니다.</span></li>
+      </ul>
+      <div class="consent-actions">
+        <button class="button button-secondary" id="decline-page-data-button" type="button">거부</button>
+        <button class="button button-primary" id="allow-page-data-button" type="button">허용하고 계속</button>
+      </div>
     </dialog>
     <script src="workflow.js"></script>
     <script src="conversation-history.js"></script>

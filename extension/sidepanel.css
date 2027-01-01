@@ -186,6 +186,13 @@ button {
   line-height: 1.55;
 }
 
+.consent-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+
 main {
   width: 100%;
   max-width: 510px;

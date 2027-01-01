@@ -67,3 +67,14 @@ test("shows AI-site recovery steps whenever an AI request fails", () => {
   assert.ok(script.includes("const message = `${error.message}${getAIRecoveryHint()}`;"));
   assert.ok(script.includes("진행 상황을 확인하지 못했습니다: ${message}"));
 });
+
+test("keeps the page-plan button actionable and uses an explicit consent dialog", () => {
+  assert.match(html, /id="build-plan-prompt-button" type="button">/);
+  assert.match(html, /<dialog[^>]*id="page-data-consent-dialog"/);
+  assert.match(html, /id="allow-page-data-button"/);
+  assert.match(html, /id="decline-page-data-button"/);
+  assert.match(script, /elements\.generatePlan\.disabled = busy/);
+  assert.match(script, /if \(!await confirmPageDataConsent\(/);
+  assert.match(script, /elements\.pageDataConsentDialog\.showModal\(\)/);
+  assert.doesNotMatch(script, /window\.confirm/);
+});

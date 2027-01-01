@@ -4,6 +4,10 @@ const elements = {
   openGuide: document.querySelector("#open-guide-button"),
   guideDialog: document.querySelector("#guide-dialog"),
   closeGuide: document.querySelector("#close-guide-button"),
+  pageDataConsentDialog: document.querySelector("#page-data-consent-dialog"),
+  pageDataConsentMessage: document.querySelector("#page-data-consent-description"),
+  allowPageData: document.querySelector("#allow-page-data-button"),
+  declinePageData: document.querySelector("#decline-page-data-button"),
   providerStatus: document.querySelector("#provider-status"),
   providerGemini: document.querySelector("#provider-gemini"),
   providerChatGPT: document.querySelector("#provider-chatgpt"),
@@ -69,6 +73,8 @@ let providerConnection = "disconnected";
 let generatingPlan = false;
 let generatingOverview = false;
 let sendingQuestion = false;
+let pageDataConsentPending = false;
+let pageDataConsentResolver = null;
 let conversationHistory = [];
 let saveTimer;
 
@@ -135,6 +141,12 @@ elements.providerChatGPT.addEventListener("click", () => selectProvider("chatgpt
 elements.buildOverview.addEventListener("click", () => generateOverview());
 elements.openGuide.addEventListener("click", () => elements.guideDialog.showModal());
 elements.closeGuide.addEventListener("click", () => elements.guideDialog.close());
+elements.allowPageData.addEventListener("click", () => finishPageDataConsent(true));
+elements.declinePageData.addEventListener("click", () => finishPageDataConsent(false));
+elements.pageDataConsentDialog.addEventListener("cancel", (event) => {
+  event.preventDefault();
+  finishPageDataConsent(false);
+});
 chrome.tabs.onRemoved.addListener((tabId) => {
   if (tabId !== providerTabId) return;
   providerTabId = null;
@@ -347,7 +359,7 @@ elements.generatePlan.addEventListener("click", async () => {
     elements.goal.focus();
     return;
   }
-  if (!confirmPageDataConsent("현재 화면을 읽어 화면 기반 계획을 만들려면")) {
+  if (!await confirmPageDataConsent("현재 화면을 읽어 화면 기반 계획을 만들려면")) {
     announce("동의하지 않아 화면을 수집하지 않았습니다. 동의가 필요해 요청을 진행할 수 없습니다. 다시 요청하면 동의 창이 다시 표시됩니다.");
     return;
   }
@@ -704,14 +716,26 @@ function setOverviewFeedback(message, isError = false) {
 }
 
 function confirmPageDataConsent(action) {
-  return window.confirm([
-    `${action} 동의가 필요합니다.`,
-    "보이는 UI 요소의 역할·레이블·짧은 텍스트·화면 위치와 작업 목표 또는 진행 질문이 선택한 AI 사이트로 전송됩니다.",
-    "입력란의 값은 읽지 않지만, 화면에 직접 표시된 개인정보나 결제정보는 포함될 수 있습니다. 민감한 내용이 보이면 동의하지 마세요.",
-    "동의하지 않으면 화면을 읽거나 해당 AI 요청을 진행할 수 없습니다. 거부해도 다음 요청 때 다시 선택할 수 있습니다.",
-    "",
-    "계속하려면 확인을 눌러 주세요."
-  ].join("\n\n"));
+  if (pageDataConsentResolver) return Promise.resolve(false);
+
+  pageDataConsentPending = true;
+  elements.pageDataConsentMessage.textContent = `${action} 동의가 필요합니다. 허용하기 전에는 페이지를 읽거나 정보를 전송하지 않습니다.`;
+  renderProvider();
+  elements.pageDataConsentDialog.showModal();
+  return new Promise((resolve) => {
+    pageDataConsentResolver = resolve;
+  });
+}
+
+function finishPageDataConsent(allowed) {
+  if (!pageDataConsentResolver) return;
+
+  const resolve = pageDataConsentResolver;
+  pageDataConsentResolver = null;
+  pageDataConsentPending = false;
+  elements.pageDataConsentDialog.close();
+  renderProvider();
+  resolve(allowed);
 }
 
 async function selectProvider(provider) {
@@ -867,6 +891,7 @@ function renderProvider() {
   const busy = generatingPlan
     || generatingOverview
     || sendingQuestion
+    || pageDataConsentPending
     || providerConnection === "connecting"
     || providerConnection === "disconnecting"
     || providerConnection === "switching";
@@ -888,7 +913,7 @@ function renderProvider() {
   elements.buildOverview.disabled = busy
     || providerConnection !== "connected"
     || !elements.goal.value.trim();
-  elements.generatePlan.disabled = busy || providerConnection !== "connected" || !elements.goal.value.trim();
+  elements.generatePlan.disabled = busy;
   elements.checkProgress.disabled = busy || !activePlan?.steps.length || completed || providerConnection !== "connected";
   elements.askAI.disabled = busy || providerConnection !== "connected";
 }
@@ -990,7 +1015,7 @@ async function checkProgress() {
   const requestedGoal = elements.goal.value.trim();
   const requestedProvider = selectedProvider;
   const requestedQuestion = elements.progressQuestion.value.trim();
-  if (!confirmPageDataConsent("현재 화면을 다시 읽어 진행 상황을 확인하려면")) {
+  if (!await confirmPageDataConsent("현재 화면을 다시 읽어 진행 상황을 확인하려면")) {
     announce("동의하지 않아 화면을 수집하지 않았습니다. 동의가 필요해 진행 상황을 확인할 수 없습니다. 다시 요청하면 동의 창이 다시 표시됩니다.");
     return;
   }
