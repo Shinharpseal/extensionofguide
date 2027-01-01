@@ -116,6 +116,63 @@ globalThis.AINavigatorWorkflow = (() => {
     ].join("\n");
   }
 
+  function buildOverviewPrompt(goal) {
+    return [
+      "사용자의 최종 목표를 달성하기 위한 전체적인 흐름을 높은 수준의 단계별 가이드로 작성하세요.",
+      "현재 웹페이지를 읽거나 DOM, 좌표, 특정 UI 요소를 추정하지 말고 일반적인 절차만 안내하세요.",
+      "로그인, CAPTCHA, 보안 제한을 우회하거나 민감한 정보를 추출하지 마세요. 사용자가 직접 수행할 안내만 작성하세요.",
+      "각 단계는 하나의 큰 작업 단위로 작성하고 1부터 순서대로 번호를 매기세요. 최대 12단계로 작성하세요.",
+      "JSON 객체만 반환하고 Markdown 코드 펜스를 쓰지 마세요.",
+      '형식: {"task":"작업 제목","status_message":"전체 흐름 요약","steps":[{"step":1,"goal":"큰 작업 단계","expected_element":"필요한 화면 또는 결과","completion_condition":"이 단계가 완료된 조건"}]}',
+      "",
+      `사용자 목표: ${goal.trim()}`
+    ].join("\n");
+  }
+
+  function parseOverviewResponse(response) {
+    if (typeof response !== "string" || !response.trim()) {
+      throw new Error("AI 응답이 비어 있습니다.");
+    }
+
+    const source = response.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "");
+    let value;
+
+    try {
+      value = JSON.parse(source);
+    } catch (error) {
+      throw new Error(`AI 응답을 JSON으로 읽을 수 없습니다: ${error.message}`);
+    }
+
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      throw new Error("전체 흐름은 JSON 객체여야 합니다.");
+    }
+    if (!Array.isArray(value.steps) || value.steps.length === 0 || value.steps.length > 12) {
+      throw new Error("전체 흐름은 1개 이상 12개 이하의 단계여야 합니다.");
+    }
+
+    const task = requiredText(value.task, "task");
+    const statusMessage = optionalText(value.status_message, "status_message");
+    const steps = value.steps.map((step, index) => {
+      if (!step || typeof step !== "object" || Array.isArray(step)) {
+        throw new Error(`${index + 1}단계 형식이 올바르지 않습니다.`);
+      }
+      if (step.step !== index + 1) {
+        throw new Error(`단계 번호는 1부터 순서대로 입력해야 합니다 (${index + 1}단계).`);
+      }
+      return {
+        step: step.step,
+        goal: requiredText(step.goal, `${index + 1}단계 goal`),
+        expected_element: requiredText(step.expected_element, `${index + 1}단계 expected_element`),
+        completion_condition: requiredText(
+          step.completion_condition,
+          `${index + 1}단계 completion_condition`
+        )
+      };
+    });
+
+    return { task, status_message: statusMessage, steps };
+  }
+
   function buildProgressPrompt(goal, steps, currentStep, question, pageSnapshot) {
     return [
       "새 DOM 스냅샷으로 사용자의 실제 진행 상황을 확인하세요. 기존 계획을 그대로 반복하거나 전체 작업을 한꺼번에 계획하지 마세요.",
@@ -160,10 +217,12 @@ globalThis.AINavigatorWorkflow = (() => {
   }
 
   return Object.freeze({
+    buildOverviewPrompt,
     buildPlanPrompt,
     buildProgressPrompt,
     mergeProgressSteps,
     pageTargetScrollTop,
+    parseOverviewResponse,
     parsePlanResponse,
     projectPageTargetToViewport
   });

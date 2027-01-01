@@ -8,6 +8,13 @@ const elements = {
   aiAnswer: document.querySelector("#ai-answer"),
   askAI: document.querySelector("#ask-ai-button"),
   questionLoading: document.querySelector("#question-loading"),
+  buildOverview: document.querySelector("#build-overview-button"),
+  overviewLoading: document.querySelector("#overview-loading"),
+  overviewFeedback: document.querySelector("#overview-feedback"),
+  overviewPreview: document.querySelector("#overview-preview"),
+  overviewTask: document.querySelector("#overview-task"),
+  overviewStatus: document.querySelector("#overview-status"),
+  overviewSteps: document.querySelector("#overview-steps"),
   openAI: document.querySelector("#open-ai-button"),
   checkConnection: document.querySelector("#check-connection-button"),
   disconnect: document.querySelector("#disconnect-button"),
@@ -47,6 +54,7 @@ let started = false;
 let paused = false;
 let completed = false;
 let selectedProvider = null;
+let overviewPlan = null;
 let activePlan = null;
 let responseTabId = null;
 let responseCoordinateSpace = "viewport";
@@ -54,6 +62,7 @@ let currentTargetIds = null;
 let pendingProvider = null;
 let providerConnection = "disconnected";
 let generatingPlan = false;
+let generatingOverview = false;
 let sendingQuestion = false;
 let conversationHistory = [];
 let saveTimer;
@@ -62,7 +71,8 @@ initialize().catch(showError);
 
 async function initialize() {
   const saved = await chrome.storage.local.get([
-    "goal", "provider", "plan", "planResponse", "responseTabId", "responseCoordinateSpace",
+    "goal", "provider", "plan", "planResponse", "overviewResponse",
+    "responseTabId", "responseCoordinateSpace",
     "conversationHistory", "domSnapshotMigrationComplete"
   ]);
   elements.goal.value = saved.goal ?? "";
@@ -74,6 +84,14 @@ async function initialize() {
   conversationHistory = AINavigatorHistory.normalize(saved.conversationHistory);
   responseTabId = Number.isInteger(saved.responseTabId) ? saved.responseTabId : null;
   selectedProvider = saved.provider ?? null;
+  if (saved.overviewResponse) {
+    try {
+      overviewPlan = AINavigatorWorkflow.parseOverviewResponse(saved.overviewResponse);
+    } catch (error) {
+      await chrome.storage.local.remove("overviewResponse");
+      announce(`저장된 전체 흐름 형식이 올바르지 않아 지웠습니다. 새 흐름을 요청해 주세요. (${error.message})`);
+    }
+  }
   if (saved.plan) {
     try {
       activePlan = AINavigatorWorkflow.parsePlanResponse(JSON.stringify(saved.plan));
@@ -93,6 +111,7 @@ async function initialize() {
   currentStep = completed ? Math.max(0, (activePlan?.steps.length ?? 0) - 1) : 0;
   renderApplyButton();
   renderProvider();
+  renderOverview(overviewPlan);
   renderPlan(activePlan);
   renderConversationHistory();
   if (!saved.domSnapshotMigrationComplete) {
@@ -111,6 +130,7 @@ async function initialize() {
 
 elements.providerGemini.addEventListener("click", () => selectProvider("gemini").catch(showError));
 elements.providerChatGPT.addEventListener("click", () => selectProvider("chatgpt").catch(showError));
+elements.buildOverview.addEventListener("click", () => generateOverview());
 
 elements.openAI.addEventListener("click", async () => {
   const provider = getProviderInfo(selectedProvider);
@@ -199,6 +219,76 @@ async function sendQuestion() {
   }
 }
 
+async function generateOverview() {
+  const requestedGoal = elements.goal.value.trim();
+  if (!requestedGoal) {
+    announce("작업 목표를 먼저 입력하세요.");
+    elements.goal.focus();
+    return;
+  }
+  if (!getProviderInfo(selectedProvider) || providerConnection !== "connected") {
+    announce("전체 흐름을 만들려면 먼저 Gemini 또는 ChatGPT 연결을 확인하세요.");
+    return;
+  }
+
+  const requestedProvider = selectedProvider;
+  generatingOverview = true;
+  elements.overviewLoading.hidden = false;
+  setOverviewFeedback("");
+  overviewPlan = null;
+  renderOverview(null);
+  renderProvider();
+  announce("작업 목표를 바탕으로 전체적인 흐름을 AI에 요청하고 있습니다.");
+
+  try {
+    await chrome.storage.local.remove("overviewResponse");
+    const result = await chrome.runtime.sendMessage({
+      type: "navigator:ask-ai",
+      provider: requestedProvider,
+      question: AINavigatorWorkflow.buildOverviewPrompt(requestedGoal)
+    });
+    if (!result?.ok || typeof result.response?.response !== "string") {
+      throw new Error(result?.error || "AI에서 전체 흐름을 받지 못했습니다.");
+    }
+    if (elements.goal.value.trim() !== requestedGoal) {
+      throw new Error("요청 중 작업 목표가 바뀌어 받은 전체 흐름을 표시하지 않았습니다. 다시 요청해 주세요.");
+    }
+    if (selectedProvider !== requestedProvider) {
+      throw new Error("요청 중 AI 제공자가 바뀌어 받은 전체 흐름을 표시하지 않았습니다. 다시 요청해 주세요.");
+    }
+
+    const response = result.response.response;
+    const plan = AINavigatorWorkflow.parseOverviewResponse(response);
+    await chrome.storage.local.set({ overviewResponse: response });
+    overviewPlan = plan;
+    renderOverview(overviewPlan);
+
+    let historyError = null;
+    try {
+      await saveConversation({
+        createdAt: Date.now(),
+        provider: requestedProvider,
+        goal: requestedGoal,
+        prompt: "전체적인 흐름 가이드 생성",
+        response
+      });
+    } catch (error) {
+      historyError = error;
+    }
+    setOverviewFeedback("전체적인 흐름 가이드가 생성되었습니다.");
+    announce(historyError
+      ? `전체 흐름은 생성했지만 이전 대화에 저장하지 못했습니다: ${historyError.message}`
+      : "전체적인 흐름 가이드를 생성했습니다.");
+  } catch (error) {
+    setOverviewFeedback(`전체 흐름을 만들지 못했습니다: ${error.message}`, true);
+    announce(`전체 흐름을 만들지 못했습니다: ${error.message}`);
+  } finally {
+    generatingOverview = false;
+    elements.overviewLoading.hidden = true;
+    renderProvider();
+  }
+}
+
 elements.generatePlan.addEventListener("click", async () => {
   if (!getProviderInfo(selectedProvider)) {
     announce("먼저 Gemini 또는 ChatGPT를 선택하세요.");
@@ -211,6 +301,10 @@ elements.generatePlan.addEventListener("click", async () => {
   if (!elements.goal.value.trim()) {
     announce("작업 목표를 먼저 입력하세요.");
     elements.goal.focus();
+    return;
+  }
+  if (!confirmPageDataConsent("현재 화면을 읽어 화면 기반 계획을 만들려면")) {
+    announce("동의하지 않아 화면을 수집하지 않았습니다. 동의가 필요해 요청을 진행할 수 없습니다. 다시 요청하면 동의 창이 다시 표시됩니다.");
     return;
   }
 
@@ -230,6 +324,7 @@ elements.generatePlan.addEventListener("click", async () => {
   responseTabId = null;
   renderApplyButton();
   try {
+    await chrome.storage.local.remove("planResponse");
     if (previousTabId !== undefined) {
       const removed = await sendOverlayCommand("remove", previousTabId);
       if (!removed.ok) throw new Error(`기존 가이드를 정리하지 못했습니다: ${removed.error}`);
@@ -347,6 +442,12 @@ elements.goal.addEventListener("input", () => {
   saveTimer = setTimeout(() => {
     chrome.storage.local.set({ goal: elements.goal.value.trim() }).catch(showError);
   }, 250);
+  if (overviewPlan) {
+    overviewPlan = null;
+    renderOverview(null);
+    chrome.storage.local.remove("overviewResponse").catch(showError);
+  }
+  setOverviewFeedback("");
   if (activePlan || responseTabId !== null || elements.planPrompt.value || elements.planResponse.value) {
     const previousTabId = activePlan?.tabId ?? responseTabId;
     activePlan = null;
@@ -447,13 +548,17 @@ elements.reset.addEventListener("click", async () => {
   const previousTabId = activePlan?.tabId;
   try {
     await chrome.storage.local.remove([
-      "goal", "plan", "planResponse", "responseTabId", "responseCoordinateSpace"
+      "goal", "plan", "planResponse", "overviewResponse",
+      "responseTabId", "responseCoordinateSpace"
     ]);
   } catch (error) {
     showError(error);
     return;
   }
   elements.goal.value = "";
+  overviewPlan = null;
+  renderOverview(null);
+  setOverviewFeedback("");
   activePlan = null;
   responseTabId = null;
   currentTargetIds = null;
@@ -543,10 +648,41 @@ function setPlanFeedback(message, isError = false) {
   elements.planFeedback.classList.toggle("is-error", isError);
 }
 
+function setOverviewFeedback(message, isError = false) {
+  elements.overviewFeedback.textContent = message;
+  elements.overviewFeedback.hidden = !message;
+  elements.overviewFeedback.classList.toggle("is-error", isError);
+}
+
+function confirmPageDataConsent(action) {
+  return window.confirm([
+    `${action} 동의가 필요합니다.`,
+    "보이는 UI 요소의 역할·레이블·짧은 텍스트·화면 위치와 작업 목표 또는 진행 질문이 선택한 AI 사이트로 전송됩니다.",
+    "입력란의 값은 읽지 않지만, 화면에 직접 표시된 개인정보나 결제정보는 포함될 수 있습니다. 민감한 내용이 보이면 동의하지 마세요.",
+    "동의하지 않으면 화면을 읽거나 해당 AI 요청을 진행할 수 없습니다. 거부해도 다음 요청 때 다시 선택할 수 있습니다.",
+    "",
+    "계속하려면 확인을 눌러 주세요."
+  ].join("\n\n"));
+}
+
 async function selectProvider(provider) {
   const info = getProviderInfo(provider);
   if (!info) return;
   if (selectedProvider === provider) {
+    let permitted;
+    try {
+      permitted = await chrome.permissions.request({ origins: [info.origin] });
+    } catch (error) {
+      providerConnection = "disconnected";
+      renderProvider();
+      throw error;
+    }
+    if (!permitted) {
+      providerConnection = "disconnected";
+      renderProvider();
+      announce(`${info.name} 사이트 접근 권한을 허용해야 사용할 수 있습니다. 다시 선택하면 권한 요청을 다시 표시합니다.`);
+      return;
+    }
     await refreshProviderConnection(provider, true);
     return;
   }
@@ -569,7 +705,7 @@ async function selectProvider(provider) {
     pendingProvider = null;
     providerConnection = previousConnection;
     renderProvider();
-    announce(`${info.name} 사이트 접근 권한이 없어 연결하지 않았습니다.`);
+    announce(`${info.name} 사이트 접근 권한을 허용해야 사용할 수 있습니다. 다시 선택하면 권한 요청을 다시 표시합니다.`);
     return;
   }
 
@@ -656,6 +792,7 @@ function renderProvider() {
   const provider = getProviderInfo(selectedProvider);
   const pending = getProviderInfo(pendingProvider);
   const busy = generatingPlan
+    || generatingOverview
     || sendingQuestion
     || providerConnection === "connecting"
     || providerConnection === "disconnecting"
@@ -674,9 +811,31 @@ function renderProvider() {
   elements.openAI.disabled = busy || !provider;
   elements.checkConnection.disabled = busy || !provider;
   elements.disconnect.disabled = busy || !provider;
+  elements.buildOverview.disabled = busy
+    || providerConnection !== "connected"
+    || !elements.goal.value.trim();
   elements.generatePlan.disabled = busy || providerConnection !== "connected" || !elements.goal.value.trim();
   elements.checkProgress.disabled = busy || !activePlan?.steps.length || completed || providerConnection !== "connected";
   elements.askAI.disabled = busy || providerConnection !== "connected";
+}
+
+function renderOverview(plan) {
+  elements.overviewSteps.replaceChildren();
+  elements.overviewPreview.hidden = !plan;
+  if (!plan) return;
+
+  elements.overviewTask.textContent = plan.task;
+  elements.overviewStatus.textContent = plan.status_message
+    || `${plan.steps.length}개의 전체 작업 단계입니다.`;
+  for (const step of plan.steps) {
+    const item = document.createElement("li");
+    const goal = document.createElement("strong");
+    goal.textContent = step.goal;
+    const detail = document.createElement("span");
+    detail.textContent = `필요한 화면 또는 결과: ${step.expected_element}\n완료 조건: ${step.completion_condition}`;
+    item.append(goal, detail);
+    elements.overviewSteps.append(item);
+  }
 }
 
 function renderPlan(plan) {
@@ -757,9 +916,16 @@ async function checkProgress() {
   const requestedGoal = elements.goal.value.trim();
   const requestedProvider = selectedProvider;
   const requestedQuestion = elements.progressQuestion.value.trim();
+  if (!confirmPageDataConsent("현재 화면을 다시 읽어 진행 상황을 확인하려면")) {
+    announce("동의하지 않아 화면을 수집하지 않았습니다. 동의가 필요해 진행 상황을 확인할 수 없습니다. 다시 요청하면 동의 창이 다시 표시됩니다.");
+    return;
+  }
   generatingPlan = true;
   setRequestLoading("plan", "현재 화면을 다시 읽고 있습니다.");
   setPlanFeedback("");
+  elements.planResponse.value = "";
+  elements.progressQuestion.value = "";
+  renderApplyButton();
   started = false;
   paused = false;
   renderApplyButton();
@@ -768,6 +934,7 @@ async function checkProgress() {
   announce("현재 페이지의 UI 요소를 다시 읽어 진행 상황과 완료 여부를 AI에 확인하고 있습니다.");
 
   try {
+    await chrome.storage.local.remove("planResponse");
     const removed = await sendOverlayCommand("remove", previousPlan.tabId);
     if (!removed.ok) throw new Error(`기존 가이드를 정리하지 못했습니다: ${removed.error}`);
 

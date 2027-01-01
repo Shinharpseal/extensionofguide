@@ -141,6 +141,37 @@ test("builds a DOM-based plan prompt with the user's goal and current elements",
   assert.match(prompt, /최대 3단계/);
 });
 
+test("builds a goal-only prompt for the overall flow without collecting page elements", () => {
+  const prompt = workflow.buildOverviewPrompt("새 계정을 만들고 알림을 설정하기");
+
+  assert.match(prompt, /새 계정을 만들고 알림을 설정하기/);
+  assert.match(prompt, /전체적인 흐름/);
+  assert.match(prompt, /DOM/);
+  assert.match(prompt, /최대 12단계/);
+  assert.doesNotMatch(prompt, /현재 페이지 DOM 스냅샷/);
+});
+
+test("parses and validates the overall flow guide", () => {
+  const plan = workflow.parseOverviewResponse(JSON.stringify({
+    task: "계정 설정",
+    status_message: "계정 생성부터 알림 설정까지의 흐름입니다.",
+    steps: [{
+      step: 1,
+      goal: "계정 정보를 입력하고 계정을 생성합니다.",
+      expected_element: "계정 생성 화면",
+      completion_condition: "계정 생성 완료 표시"
+    }]
+  }));
+
+  assert.equal(plan.task, "계정 설정");
+  assert.equal(plan.steps.length, 1);
+  assert.equal(plan.steps[0].completion_condition, "계정 생성 완료 표시");
+  assert.throws(
+    () => workflow.parseOverviewResponse('{"task":"작업","steps":[{"step":2}]}'),
+    /단계 번호는 1부터 순서대로/
+  );
+});
+
 test("builds a progress prompt from the current plan and user question", () => {
   const pageSnapshot = {
     viewport: { width: 1280, height: 800, scrollX: 0, scrollY: 0 },
