@@ -22,6 +22,26 @@ test("highlights an element ID using its live viewport rectangle", () => {
       throw new Error("visible target should not be scrolled");
     }
   };
+  const shadowTarget = {
+    isConnected: true,
+    rect: { left: 510, top: 230, right: 620, bottom: 270, width: 110, height: 40 },
+    getAttribute: () => "nav-session-shadow",
+    getBoundingClientRect() {
+      return this.rect;
+    },
+    scrollIntoView() {
+      throw new Error("visible target should not be scrolled");
+    }
+  };
+  const pageShadowRoot = {
+    querySelectorAll(selector) {
+      return selector === "[data-ai-navigator-target-id]" ? [shadowTarget] : [];
+    }
+  };
+  const pageHost = {
+    shadowRoot: pageShadowRoot,
+    querySelectorAll: () => []
+  };
   const spotlight = createElement({ width: 0, height: 0 });
   const card = createElement({ width: 280, height: 190 });
   const title = createElement();
@@ -53,6 +73,7 @@ test("highlights an element ID using its live viewport rectangle", () => {
     querySelectorAll(selector) {
       if (selector === "[data-ai-navigator-overlay]") return [];
       if (selector === "[data-ai-navigator-target-id]") return [target];
+      if (selector === "*") return [pageHost];
       return [];
     },
     createElement: () => host,
@@ -110,6 +131,25 @@ test("highlights an element ID using its live viewport rectangle", () => {
   assert.equal(spotlight.style.top, "220px");
   assert.equal(spotlight.style.width, "120px");
   assert.equal(spotlight.style.height, "50px");
+
+  const shadowResponse = {};
+  listeners[0]({
+    type: "navigator:overlay:v2",
+    command: "show",
+    step: {
+      targetId: "nav-session-shadow",
+      goal: "그림자 DOM 버튼 누르기"
+    },
+    stepNumber: 1,
+    stepCount: 1,
+    coordinateSpace: "element"
+  }, {}, (value) => Object.assign(shadowResponse, value));
+
+  assert.equal(shadowResponse.ok, true);
+  assert.equal(spotlight.style.left, "510px");
+  assert.equal(spotlight.style.top, "230px");
+  assert.equal(spotlight.style.width, "110px");
+  assert.equal(spotlight.style.height, "40px");
 });
 
 test("shows a navigation guide and URL without highlighting a missing target", () => {

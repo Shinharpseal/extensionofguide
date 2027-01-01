@@ -251,8 +251,7 @@ if (window.__aiNavigatorContentVersion !== "0.5.0") {
     activeStep = message.step;
     activeCoordinateSpace = message.coordinateSpace === "page" ? "page" : "viewport";
     activeTargetElement = activeStep.targetId
-      ? [...document.querySelectorAll(`[${targetIdAttribute}]`)]
-        .find((element) => element.getAttribute(targetIdAttribute) === activeStep.targetId)
+      ? findTargetElement(activeStep.targetId)
       : undefined;
     if (activeStep.targetId && !activeTargetElement) {
       activeStep = undefined;
@@ -299,6 +298,23 @@ if (window.__aiNavigatorContentVersion !== "0.5.0") {
   };
   window.__aiNavigatorContentListener = contentListener;
   chrome.runtime.onMessage.addListener(contentListener);
+
+  function findTargetElement(targetId) {
+    const roots = [document];
+    const visitedRoots = new Set();
+    while (roots.length) {
+      const root = roots.shift();
+      if (visitedRoots.has(root)) continue;
+      visitedRoots.add(root);
+      for (const element of root.querySelectorAll(`[${targetIdAttribute}]`)) {
+        if (element.getAttribute(targetIdAttribute) === targetId) return element;
+      }
+      for (const element of root.querySelectorAll("*")) {
+        if (element.shadowRoot) roots.push(element.shadowRoot);
+      }
+    }
+    return undefined;
+  }
 
   shadow.querySelector(".close").addEventListener("click", () => {
     activeStep = undefined;
