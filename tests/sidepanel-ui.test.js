@@ -60,6 +60,7 @@ test("opens the provider in a background tab in the current window without requi
   assert.match(script, /chrome\.tabs\.create\(\{\s*url: provider\.url,\s*active: false,\s*\.\.\.\(Number\.isInteger\(currentWindowId\) \? \{ windowId: currentWindowId \} : \{\}\)/);
   assert.match(script, /const tab = existingTab\s*\?\s*existingTab\s*:\s*await chrome\.tabs\.create/);
   assert.match(script, /announce\(permitted\s*\?/);
+  assert.match(script, /웹사이트를 백그라운드 탭으로 열었습니다/);
 });
 
 test("shows AI-site recovery steps whenever an AI request fails", () => {
