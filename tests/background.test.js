@@ -19,15 +19,6 @@ test("extracts visible UI metadata, omits password controls, and keeps target ID
     left: 230, top: 80, right: 330, bottom: 120, width: 100, height: 40
   });
   textInput.value = "사용자 입력 비밀";
-  const paymentInput = createInspectableElement("INPUT", {
-    type: "text",
-    name: "cc-number",
-    autocomplete: "cc-number",
-    placeholder: "카드 번호"
-  }, "", {
-    left: 340, top: 80, right: 440, bottom: 120, width: 100, height: 40
-  });
-  paymentInput.value = "4111111111111111";
   const pageTab = { id: 11, windowId: 1, url: "https://example.com/settings" };
   let collector;
   const chrome = {
@@ -47,7 +38,7 @@ test("extracts visible UI metadata, omits password controls, and keeps target ID
       }
     }
   };
-  const document = { querySelectorAll: () => [button, password, textInput, paymentInput] };
+  const document = { querySelectorAll: () => [button, password, textInput] };
   const context = {
     chrome,
     document,
@@ -80,16 +71,13 @@ test("extracts visible UI metadata, omits password controls, and keeps target ID
   assert.equal(inputInfo.label, "검색");
   assert.equal(inputInfo.text, "");
   assert.doesNotMatch(JSON.stringify(response.response.pageSnapshot), /사용자 입력 비밀/);
-  assert.doesNotMatch(JSON.stringify(response.response.pageSnapshot), /4111111111111111|카드 번호/);
   assert.equal(password.getAttribute("data-ai-navigator-target-id"), null);
-  assert.equal(paymentInput.getAttribute("data-ai-navigator-target-id"), null);
   assert.equal(collector().elements[0].id, buttonInfo.id);
 });
 
 test("sends a plain AI question through a background provider tab", async () => {
   const runtimeListeners = [];
   const sentMessages = [];
-  const savedState = { stateRevision: 4 };
   const pageTab = { id: 11, windowId: 1, url: "https://example.com/settings" };
   const aiTab = { id: 22, status: "complete", url: "https://chatgpt.com/" };
   const chrome = {
@@ -99,14 +87,6 @@ test("sends a plain AI question through a background provider tab", async () => 
     },
     sidePanel: { setPanelBehavior: async () => {} },
     permissions: { contains: async () => true },
-    storage: {
-      local: {
-        get: async (keys) => Object.fromEntries(
-          (Array.isArray(keys) ? keys : [keys]).map((key) => [key, savedState[key]])
-        ),
-        set: async (values) => Object.assign(savedState, values)
-      }
-    },
     tabs: {
       query: async (query) => query.active ? [pageTab] : [aiTab],
       create: async () => {
@@ -127,8 +107,7 @@ test("sends a plain AI question through a background provider tab", async () => 
     assert.equal(runtimeListeners[0]({
       type: "navigator:ask-ai",
       provider: "chatgpt",
-      question: "백그라운드 탭으로 질문",
-      stateRevision: 4
+      question: "백그라운드 탭으로 질문"
     }, {}, resolve), true);
   });
 
@@ -137,7 +116,6 @@ test("sends a plain AI question through a background provider tab", async () => 
   assert.equal(sentMessages[0].tabId, aiTab.id);
   assert.equal(sentMessages[0].message.prompt, "백그라운드 탭으로 질문");
   assert.equal("screenshot" in sentMessages[0].message, false);
-  assert.equal(savedState.aiAnswer, "답변입니다.");
 });
 
 test("sends a plan request through the already-open selected AI tab", async () => {
@@ -146,7 +124,6 @@ test("sends a plan request through the already-open selected AI tab", async () =
   const injectedFiles = [];
   const sentMessages = [];
   let createdTab = false;
-  const savedState = { stateRevision: 7, goal: "목표" };
   const pageSnapshot = {
     viewport: { width: 1000, height: 700, scrollX: 0, scrollY: 0 },
     elements: [{
@@ -166,14 +143,6 @@ test("sends a plan request through the already-open selected AI tab", async () =
     },
     sidePanel: { setPanelBehavior: async () => {} },
     permissions: { contains: async () => true },
-    storage: {
-      local: {
-        get: async (keys) => Object.fromEntries(
-          (Array.isArray(keys) ? keys : [keys]).map((key) => [key, savedState[key]])
-        ),
-        set: async (values) => Object.assign(savedState, values)
-      }
-    },
     tabs: {
       query: async (query) => {
         queries.push(query);
@@ -207,9 +176,7 @@ test("sends a plan request through the already-open selected AI tab", async () =
       provider: "chatgpt",
       prompt: "화면을 보고 계획하세요.",
       pageTabId: pageTab.id,
-      pageSnapshot,
-      stateRevision: 7,
-      expectedGoal: "목표"
+      pageSnapshot
     }, {}, (value) => {
       clearTimeout(timer);
       resolve(value);
@@ -225,8 +192,6 @@ test("sends a plan request through the already-open selected AI tab", async () =
   assert.equal(sentMessages[0].tabId, aiTab.id);
   assert.equal(sentMessages[0].message.prompt, "화면을 보고 계획하세요.");
   assert.equal("screenshot" in sentMessages[0].message, false);
-  assert.equal(savedState.planResponse, response.response.response);
-  assert.equal(savedState.responseTabId, pageTab.id);
 });
 
 function createInspectableElement(tagName, attributes, text, rect) {

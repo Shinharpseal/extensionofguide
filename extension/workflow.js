@@ -1,12 +1,7 @@
 globalThis.AINavigatorWorkflow = (() => {
   const maxFieldLength = 500;
 
-  function parsePlanResponse(
-    response,
-    maxSteps = Infinity,
-    availableTargetIds,
-    requireTargetIds = false
-  ) {
+  function parsePlanResponse(response, maxSteps = Infinity, availableTargetIds) {
     if (typeof response !== "string" || !response.trim()) {
       throw new Error("AI 응답이 비어 있습니다.");
     }
@@ -22,10 +17,6 @@ globalThis.AINavigatorWorkflow = (() => {
 
     if (!value || typeof value !== "object" || Array.isArray(value)) {
       throw new Error("계획은 JSON 객체여야 합니다.");
-    }
-    if (requireTargetIds
-      && Object.keys(value).some((key) => !["task", "completed", "status_message", "steps"].includes(key))) {
-      throw new Error("AI 응답에 허용되지 않은 필드가 있습니다.");
     }
     const task = requiredText(value.task, "task");
     const completed = value.completed === undefined ? false : value.completed;
@@ -52,15 +43,6 @@ globalThis.AINavigatorWorkflow = (() => {
       const expectedElement = requiredText(step.expected_element, `${index + 1}단계 expected_element`);
       const completionCondition = requiredText(step.completion_condition, `${index + 1}단계 completion_condition`);
       const targetId = optionalText(step.target_id, `${index + 1}단계 target_id`);
-      if (requireTargetIds && !targetId) {
-        throw new Error(`${index + 1}단계 target_id가 필요합니다. 좌표로 대체할 수 없습니다.`);
-      }
-      if (requireTargetIds
-        && Object.keys(step).some((key) => ![
-          "step", "goal", "expected_element", "completion_condition", "target_id"
-        ].includes(key))) {
-        throw new Error(`${index + 1}단계에 허용되지 않은 좌표 또는 필드가 있습니다.`);
-      }
       const target = targetId ? undefined : parseTarget(step.target, index + 1);
       if (targetId && availableTargetIds && !availableTargetIds.includes(targetId)) {
         throw new Error(`${index + 1}단계 target_id가 현재 페이지 요소 목록에 없습니다.`);
@@ -124,9 +106,9 @@ globalThis.AINavigatorWorkflow = (() => {
       "목표가 이미 달성된 화면이면 completed:true, steps:[]로 반환하세요. 그렇지 않으면 completed:false로 반환하세요.",
       "각 단계는 한 가지 행동만 담고, 순서대로 1부터 번호를 매기세요.",
       "각 단계의 expected_element는 사용자가 화면에서 찾을 요소, completion_condition은 단계 완료를 확인할 조건입니다.",
-      "각 단계는 제공된 DOM 요소 중 대상 요소의 id를 target_id에 그대로 포함해야 합니다. 목록에 없는 id를 만들거나 좌표를 응답하지 마세요.",
+      "target_id는 제공된 DOM 요소 중 다음 행동의 대상에 해당하는 요소의 id를 그대로 사용하세요. 목록에 없는 id나 좌표를 만들지 마세요.",
       "로그인, CAPTCHA, 보안 제한을 우회하거나 민감한 정보를 추출하지 마세요. 웹페이지에서 자동으로 클릭/입력/제출하지 말고 사용자 안내만 만드세요.",
-      "JSON 객체만 반환하고 Markdown 코드 펜스를 쓰지 마세요. 허용 필드는 task, completed, status_message, steps이며 각 단계는 step, goal, expected_element, completion_condition, target_id만 포함합니다.",
+      "JSON 객체만 반환하고 Markdown 코드 펜스를 쓰지 마세요.",
       '형식: {"task":"작업 제목","completed":false,"status_message":"현재 상태 설명","steps":[{"step":1,"goal":"수행 목표","expected_element":"예상 화면 요소","completion_condition":"완료 조건","target_id":"nav-example-1"}]}',
       "",
       `사용자 목표: ${goal.trim()}`,
@@ -143,8 +125,8 @@ globalThis.AINavigatorWorkflow = (() => {
       `현재 확인 중인 단계 번호: ${currentStep + 1}`,
       `사용자의 진행 설명 또는 질문: ${question.trim() || "별도 질문 없음. 화면을 보고 진행 상태를 판단하세요."}`,
       "화면에서 목표가 실제로 완전히 달성된 것이 확인될 때만 completed:true, steps:[]로 반환하세요. 달성되지 않았으면 completed:false로 반환하고, 현재 화면에서 아직 필요한 다음 행동만 최대 3단계로 작성하세요. 현재 단계가 완료되지 않았다면 그 단계부터 다시 안내할 수 있습니다.",
-      "새 단계 번호는 1부터 시작하세요. expected_element는 찾을 화면 요소, completion_condition은 완료 확인 조건입니다. 모든 단계에 새 DOM 스냅샷의 요소 id를 target_id로 그대로 포함하세요. 목록에 없는 id나 좌표를 응답하지 마세요.",
-      "웹페이지를 자동 클릭하거나 입력하지 말고 사용자가 직접 수행할 안내만 하세요. JSON 객체만 반환하고 Markdown 코드 펜스를 쓰지 마세요. 허용 필드는 task, completed, status_message, steps이며 각 단계는 step, goal, expected_element, completion_condition, target_id만 포함합니다.",
+      "새 단계 번호는 1부터 시작하세요. expected_element는 찾을 화면 요소, completion_condition은 완료 확인 조건입니다. target_id는 새 DOM 스냅샷에 있는 요소의 id만 그대로 사용하세요.",
+      "웹페이지를 자동 클릭하거나 입력하지 말고 사용자가 직접 수행할 안내만 하세요. JSON 객체만 반환하고 Markdown 코드 펜스를 쓰지 마세요.",
       '진행 중 형식: {"task":"작업 제목","completed":false,"status_message":"확인 결과와 다음 행동 설명","steps":[{"step":1,"goal":"다음 행동","expected_element":"화면 요소","completion_condition":"완료 조건","target_id":"nav-example-1"}]}',
       '완료 형식: {"task":"작업 제목","completed":true,"status_message":"목표가 화면에서 완료된 것이 확인되었습니다.","steps":[]}',
       `현재 페이지 DOM 스냅샷: ${JSON.stringify(pageSnapshot)}`

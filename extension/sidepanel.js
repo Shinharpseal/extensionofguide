@@ -7,6 +7,7 @@ const elements = {
   aiQuestion: document.querySelector("#ai-question"),
   aiAnswer: document.querySelector("#ai-answer"),
   askAI: document.querySelector("#ask-ai-button"),
+  questionLoading: document.querySelector("#question-loading"),
   openAI: document.querySelector("#open-ai-button"),
   checkConnection: document.querySelector("#check-connection-button"),
   disconnect: document.querySelector("#disconnect-button"),
@@ -15,6 +16,9 @@ const elements = {
   copyPlanPrompt: document.querySelector("#copy-plan-prompt-button"),
   planResponse: document.querySelector("#plan-response"),
   applyPlan: document.querySelector("#apply-plan-button"),
+  planLoading: document.querySelector("#plan-loading"),
+  planLoadingText: document.querySelector("#plan-loading-text"),
+  planFeedback: document.querySelector("#plan-feedback"),
   planPreview: document.querySelector("#plan-preview"),
   planTitle: document.querySelector("#plan-title"),
   planStatus: document.querySelector("#plan-status"),
@@ -52,27 +56,17 @@ let providerConnection = "disconnected";
 let generatingPlan = false;
 let sendingQuestion = false;
 let conversationHistory = [];
-let stateRevision = 0;
-let persistenceQueue = Promise.resolve();
-let resetting = false;
+let saveTimer;
 
 initialize().catch(showError);
 
 async function initialize() {
   const saved = await chrome.storage.local.get([
-    "goal", "provider", "plan", "planPrompt", "planResponse", "aiQuestion", "aiAnswer",
-    "progressQuestion", "responseTabId", "responseCoordinateSpace", "conversationHistory",
-    "domSnapshotMigrationComplete", "stateRevision"
+    "goal", "provider", "plan", "planResponse", "responseTabId", "responseCoordinateSpace",
+    "conversationHistory", "domSnapshotMigrationComplete"
   ]);
   elements.goal.value = saved.goal ?? "";
-  elements.aiQuestion.value = saved.aiQuestion ?? "";
-  elements.aiAnswer.value = saved.aiAnswer ?? "";
-  elements.planPrompt.value = saved.planPrompt ?? "";
-  elements.planPrompt.hidden = !elements.planPrompt.value;
-  elements.copyPlanPrompt.hidden = !elements.planPrompt.value;
   elements.planResponse.value = saved.planResponse ?? "";
-  elements.progressQuestion.value = saved.progressQuestion ?? "";
-  stateRevision = Number.isInteger(saved.stateRevision) ? saved.stateRevision : 0;
   responseCoordinateSpace = saved.responseCoordinateSpace === "element"
     || saved.responseCoordinateSpace === "page"
     ? saved.responseCoordinateSpace
@@ -82,18 +76,7 @@ async function initialize() {
   selectedProvider = saved.provider ?? null;
   if (saved.plan) {
     try {
-      activePlan = AINavigatorWorkflow.parsePlanResponse(JSON.stringify({
-        task: saved.plan.task,
-        completed: saved.plan.completed,
-        status_message: saved.plan.status_message,
-        steps: saved.plan.steps.map((step) => ({
-          step: step.step,
-          goal: step.goal,
-          expected_element: step.expected_element,
-          completion_condition: step.completion_condition,
-          target_id: step.targetId
-        }))
-      }), Infinity, undefined, true);
+      activePlan = AINavigatorWorkflow.parsePlanResponse(JSON.stringify(saved.plan));
       if (Number.isInteger(saved.plan.tabId)) activePlan.tabId = saved.plan.tabId;
       activePlan.coordinateSpace = saved.plan.coordinateSpace === "element"
         || saved.plan.coordinateSpace === "page"
@@ -163,18 +146,6 @@ elements.disconnect.addEventListener("click", async () => {
 elements.checkConnection.addEventListener("click", () => refreshProviderConnection(selectedProvider, true));
 elements.copyPlanPrompt.addEventListener("click", copyPlanPrompt);
 elements.askAI.addEventListener("click", () => sendQuestion());
-elements.aiQuestion.addEventListener("input", () => {
-  persistValues({ aiQuestion: elements.aiQuestion.value });
-});
-elements.aiAnswer.addEventListener("input", () => {
-  persistValues({ aiAnswer: elements.aiAnswer.value });
-});
-elements.planPrompt.addEventListener("input", () => {
-  persistValues({ planPrompt: elements.planPrompt.value });
-});
-elements.progressQuestion.addEventListener("input", () => {
-  persistValues({ progressQuestion: elements.progressQuestion.value });
-});
 
 async function sendQuestion() {
   const question = elements.aiQuestion.value.trim();
@@ -189,27 +160,23 @@ async function sendQuestion() {
   }
 
   const requestedProvider = selectedProvider;
-  const requestedStateRevision = stateRevision;
   sendingQuestion = true;
   elements.aiAnswer.value = "";
+  setRequestLoading("question");
   renderProvider();
   announce("선택한 AI에 질문을 보내고 답변을 기다리는 중입니다.");
   try {
-    await persistValues({ aiQuestion: question, aiAnswer: "" });
     const result = await chrome.runtime.sendMessage({
       type: "navigator:ask-ai",
       provider: requestedProvider,
-      question,
-      stateRevision: requestedStateRevision
+      question
     });
     if (!result?.ok) throw new Error(result?.error || "AI에서 답변을 받지 못했습니다.");
-    if (stateRevision !== requestedStateRevision) return;
     if (selectedProvider !== requestedProvider) {
       throw new Error("요청 중 선택한 AI가 바뀌어 받은 답변을 표시하지 않았습니다.");
     }
 
     elements.aiAnswer.value = result.response.response;
-    await persistValues({ aiAnswer: elements.aiAnswer.value });
     try {
       await saveConversation({
         createdAt: Date.now(),
@@ -217,37 +184,19 @@ async function sendQuestion() {
         goal: "일반 질문",
         prompt: question,
         response: result.response.response
-      }, requestedStateRevision);
+      });
     } catch (error) {
       announce(`답변은 받았지만 이전 대화에 저장하지 못했습니다: ${error.message}`);
       return;
     }
-    announce(result.response.persistenceError
-      ? `AI 답변을 받았지만 창을 닫은 뒤에도 보존하도록 저장하지 못했습니다: ${result.response.persistenceError}`
-      : "AI 답변을 받았습니다.");
+    announce("AI 답변을 받았습니다.");
   } catch (error) {
     announce(`질문을 처리하지 못했습니다: ${error.message}`);
   } finally {
     sendingQuestion = false;
+    setRequestLoading(null);
     renderProvider();
   }
-}
-
-function confirmPageAnalysis(provider, action, goal, question = "", includesPlan = false) {
-  const providerName = getProviderInfo(provider)?.name ?? "선택한 AI";
-  const includedPlan = includesPlan ? "\n- 현재 계획의 단계 설명" : "";
-  const details = [
-    `${providerName}에 ${action}을 요청하기 위해 현재 페이지 정보를 보냅니다.`,
-    [
-      "전송 항목:",
-      "- 작업 목표와 진행 상황 질문(입력한 경우)",
-      `- 현재 화면에서 보이는 UI 요소 최대 250개의 임시 ID, 역할, 접근성 이름/placeholder, 화면 텍스트(요소당 최대 160자), 위치와 뷰포트 크기${includedPlan}`
-    ].join("\n"),
-    "입력창의 실제 값은 읽지 않으며 비밀번호·결제 관련 폼 요소는 제외합니다. 다만 페이지에 표시된 문구 자체에 민감한 내용이 있을 수 있으니 확인해 주세요.",
-    `작업 목표: ${goal}${question ? `\n질문: ${question}` : ""}`,
-    "계속하면 위 정보가 선택한 AI 사이트로 전송됩니다. 동의하시겠습니까?"
-  ];
-  return window.confirm(details.join("\n\n"));
 }
 
 elements.generatePlan.addEventListener("click", async () => {
@@ -265,21 +214,17 @@ elements.generatePlan.addEventListener("click", async () => {
     return;
   }
 
-  const requestedGoal = elements.goal.value.trim();
-  const requestedProvider = selectedProvider;
-  if (!confirmPageAnalysis(requestedProvider, "작업 계획", requestedGoal)) {
-    announce("동의하지 않아 현재 페이지 분석을 시작하지 않았습니다.");
-    return;
-  }
-
   generatingPlan = true;
-  const requestedStateRevision = stateRevision;
+  setRequestLoading("plan", "현재 화면을 읽어 AI에 요청을 보내는 중입니다.");
+  setPlanFeedback("");
   const previousTabId = activePlan?.tabId;
   started = false;
   paused = false;
   render();
   renderProvider();
   announce("현재 페이지에서 보이는 UI 요소를 읽어 선택한 AI에 보내고 응답을 기다리는 중입니다.");
+  const requestedGoal = elements.goal.value.trim();
+  const requestedProvider = selectedProvider;
   elements.planResponse.value = "";
   elements.progressQuestion.value = "";
   responseTabId = null;
@@ -299,31 +244,22 @@ elements.generatePlan.addEventListener("click", async () => {
     });
     if (!inspection?.ok) throw new Error(inspection?.error || "페이지 UI를 읽지 못했습니다.");
     const { pageSnapshot } = inspection.response;
+    setRequestLoading("plan", "AI 응답을 가져오는 중입니다.");
     currentTargetIds = pageSnapshot.elements.map((element) => element.id);
     const prompt = AINavigatorWorkflow.buildPlanPrompt(requestedGoal, pageSnapshot);
     responseCoordinateSpace = "element";
     elements.planPrompt.value = prompt;
     elements.planPrompt.hidden = false;
     elements.copyPlanPrompt.hidden = false;
-    await persistValues({
-      goal: elements.goal.value,
-      planPrompt: prompt,
-      planResponse: "",
-      progressQuestion: "",
-      responseTabId: null,
-      responseCoordinateSpace
-    });
+    setRequestLoading("plan", "AI 계획을 기다리는 중입니다.");
     const result = await chrome.runtime.sendMessage({
       type: "navigator:generate-plan",
       provider: requestedProvider,
       prompt,
       pageTabId: pageTab.id,
-      pageSnapshot,
-      stateRevision: requestedStateRevision,
-      expectedGoal: requestedGoal
+      pageSnapshot
     });
     if (!result?.ok) throw new Error(result?.error || "AI에서 계획을 받지 못했습니다.");
-    if (stateRevision !== requestedStateRevision) return;
     if (elements.goal.value.trim() !== requestedGoal) {
       throw new Error("요청 중 작업 목표가 바뀌어 받은 계획을 적용하지 않았습니다. 다시 요청해 주세요.");
     }
@@ -334,7 +270,8 @@ elements.generatePlan.addEventListener("click", async () => {
     elements.planResponse.value = result.response.response;
     responseTabId = result.response.tabId;
     renderApplyButton();
-    await persistValues({
+    setPlanFeedback("AI 응답을 받았습니다. 계획을 검증하고 적용하는 중입니다.");
+    await chrome.storage.local.set({
       planResponse: elements.planResponse.value,
       responseTabId,
       responseCoordinateSpace
@@ -357,18 +294,19 @@ elements.generatePlan.addEventListener("click", async () => {
       responseCoordinateSpace,
       false,
       3,
-      currentTargetIds,
-      requestedStateRevision
+      currentTargetIds
     );
+    setPlanFeedback("계획 검증 및 적용이 완료되었습니다.");
     if (historyError) {
       announce(`계획은 적용했지만 대화 기록을 저장하지 못했습니다: ${historyError.message}`);
-    } else if (result.response.persistenceError) {
-      announce(`계획은 적용했지만 창을 닫은 뒤에도 보존하도록 저장하지 못했습니다: ${result.response.persistenceError}`);
     }
   } catch (error) {
+    setPlanFeedback(`계획을 만들지 못했습니다: ${error.message}`, true);
     announce(`계획을 만들지 못했습니다: ${error.message}`);
   } finally {
     generatingPlan = false;
+    setRequestLoading(null);
+    renderApplyButton();
     render();
     renderProvider();
   }
@@ -376,7 +314,7 @@ elements.generatePlan.addEventListener("click", async () => {
 
 elements.planResponse.addEventListener("input", () => {
   renderApplyButton();
-  persistValues({ planResponse: elements.planResponse.value });
+  setPlanFeedback("");
 });
 elements.checkProgress.addEventListener("click", () => checkProgress());
 elements.clearHistory.addEventListener("click", async () => {
@@ -389,17 +327,26 @@ elements.clearHistory.addEventListener("click", async () => {
     announce(`대화 기록을 삭제하지 못했습니다: ${error.message}`);
   }
 });
-elements.applyPlan.addEventListener("click", () => {
-  applyPlanResponse(
-    elements.planResponse.value,
-    responseTabId ?? activePlan?.tabId,
-    responseCoordinateSpace
-  )
-    .catch((error) => announce(`계획을 적용하지 못했습니다: ${error.message}`));
+elements.applyPlan.addEventListener("click", async () => {
+  setPlanFeedback("계획을 검증하고 적용하는 중입니다.");
+  try {
+    await applyPlanResponse(
+      elements.planResponse.value,
+      responseTabId ?? activePlan?.tabId,
+      responseCoordinateSpace
+    );
+    setPlanFeedback("계획 검증 및 적용이 완료되었습니다.");
+  } catch (error) {
+    setPlanFeedback(`계획을 적용하지 못했습니다: ${error.message}`, true);
+    announce(`계획을 적용하지 못했습니다: ${error.message}`);
+  }
 });
 
 elements.goal.addEventListener("input", () => {
-  persistValues({ goal: elements.goal.value });
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    chrome.storage.local.set({ goal: elements.goal.value.trim() }).catch(showError);
+  }, 250);
   if (activePlan || responseTabId !== null || elements.planPrompt.value || elements.planResponse.value) {
     const previousTabId = activePlan?.tabId ?? responseTabId;
     activePlan = null;
@@ -415,15 +362,9 @@ elements.goal.addEventListener("input", () => {
     elements.planResponse.value = "";
     elements.progressQuestion.value = "";
     renderApplyButton();
-    persistValues({
-      goal: elements.goal.value,
-      plan: null,
-      planPrompt: "",
-      planResponse: "",
-      progressQuestion: "",
-      responseTabId: null,
-      responseCoordinateSpace: "viewport"
-    });
+    chrome.storage.local.remove([
+      "plan", "planResponse", "responseTabId", "responseCoordinateSpace"
+    ]).catch(showError);
     renderPlan(null);
     sendOverlayCommand("remove", previousTabId).then((result) => {
       if (!result.ok) announce(result.error);
@@ -501,74 +442,39 @@ elements.stop.addEventListener("click", async () => {
   announce(result.ok ? "튜토리얼을 종료했습니다." : result.error);
 });
 
-elements.reset.addEventListener("click", () => resetAll().catch(showError));
-
-async function resetAll() {
-  if (resetting) return;
-  resetting = true;
-  stateRevision += 1;
-  const previousTabId = activePlan?.tabId ?? responseTabId;
-  const errors = [];
-
+elements.reset.addEventListener("click", async () => {
+  clearTimeout(saveTimer);
+  const previousTabId = activePlan?.tabId;
   try {
-    await chrome.storage.local.set({ stateRevision });
-    await persistenceQueue;
-    const saved = await chrome.storage.local.get(null);
-    const keysToRemove = Object.keys(saved).filter((key) => key !== "stateRevision");
-    if (keysToRemove.length) await chrome.storage.local.remove(keysToRemove);
+    await chrome.storage.local.remove([
+      "goal", "plan", "planResponse", "responseTabId", "responseCoordinateSpace"
+    ]);
   } catch (error) {
-    errors.push(`저장 데이터를 완전히 지우지 못했습니다: ${error.message}`);
+    showError(error);
+    return;
   }
-
-  for (const origin of ["https://gemini.google.com/*", "https://chatgpt.com/*"]) {
-    try {
-      await chrome.permissions.remove({ origins: [origin] });
-      if (await chrome.permissions.contains({ origins: [origin] })) {
-        throw new Error("사이트 접근 권한이 남아 있습니다.");
-      }
-    } catch (error) {
-      errors.push(`${origin} 권한 해제 실패: ${error.message}`);
-    }
-  }
-
-  try {
-    await AINavigatorScreenshotStorage.clearLatest();
-  } catch (error) {
-    errors.push(`저장된 캡처를 지우지 못했습니다: ${error.message}`);
-  }
-
   elements.goal.value = "";
-  elements.aiQuestion.value = "";
-  elements.aiAnswer.value = "";
+  activePlan = null;
+  responseTabId = null;
+  currentTargetIds = null;
+  responseCoordinateSpace = "viewport";
   elements.planPrompt.value = "";
   elements.planPrompt.hidden = true;
   elements.copyPlanPrompt.hidden = true;
   elements.planResponse.value = "";
   elements.progressQuestion.value = "";
-  selectedProvider = null;
-  pendingProvider = null;
-  providerConnection = "disconnected";
-  activePlan = null;
-  responseTabId = null;
-  responseCoordinateSpace = "viewport";
-  currentTargetIds = null;
-  conversationHistory = [];
+  renderApplyButton();
+  completed = false;
+  renderPlan(null);
+  const result = await sendOverlayCommand("remove", previousTabId);
   started = false;
   paused = false;
-  completed = false;
   currentStep = 0;
-  renderApplyButton();
-  renderPlan(null);
-  renderConversationHistory();
-  renderProvider();
-  const overlay = await sendOverlayCommand("remove", previousTabId);
-  if (!overlay.ok) errors.push(`화면 안내를 닫지 못했습니다: ${overlay.error}`);
-  await render();
-  resetting = false;
-  announce(errors.length
-    ? `초기화가 일부 완료됐지만 문제가 있습니다. ${errors.join(" ")}`
-    : "모든 입력값, 계획, AI 선택, 접근 권한 및 대화 기록을 초기화했습니다.");
-}
+  render();
+  announce(result.ok
+    ? "목표와 현재 계획을 초기화했습니다. 이전 대화 기록은 보존됩니다."
+    : result.error);
+});
 
 async function render() {
   const steps = activePlan?.steps ?? [];
@@ -625,19 +531,19 @@ function announce(message) {
   elements.notice.textContent = message;
 }
 
-function persistValues(values, revision = stateRevision) {
-  if (resetting || revision !== stateRevision) return persistenceQueue;
-  persistenceQueue = persistenceQueue.then(async () => {
-    if (revision !== stateRevision) return;
-    await chrome.storage.local.set(values);
-  }).catch((error) => {
-    showError(error);
-  });
-  return persistenceQueue;
+function setRequestLoading(kind, message) {
+  elements.questionLoading.hidden = kind !== "question";
+  elements.planLoading.hidden = kind !== "plan";
+  if (kind === "plan" && message) elements.planLoadingText.textContent = message;
+}
+
+function setPlanFeedback(message, isError = false) {
+  elements.planFeedback.textContent = message;
+  elements.planFeedback.hidden = !message;
+  elements.planFeedback.classList.toggle("is-error", isError);
 }
 
 async function selectProvider(provider) {
-  if (resetting) return;
   const info = getProviderInfo(provider);
   if (!info) return;
   if (selectedProvider === provider) {
@@ -647,7 +553,6 @@ async function selectProvider(provider) {
 
   const previousProvider = getProviderInfo(selectedProvider);
   const previousConnection = providerConnection;
-  const requestedStateRevision = stateRevision;
   pendingProvider = provider;
   providerConnection = "switching";
   renderProvider();
@@ -665,13 +570,6 @@ async function selectProvider(provider) {
     providerConnection = previousConnection;
     renderProvider();
     announce(`${info.name} 사이트 접근 권한이 없어 연결하지 않았습니다.`);
-    return;
-  }
-  if (resetting || stateRevision !== requestedStateRevision) {
-    pendingProvider = null;
-    providerConnection = "disconnected";
-    await chrome.permissions.remove({ origins: [info.origin] });
-    renderProvider();
     return;
   }
 
@@ -707,11 +605,7 @@ async function selectProvider(provider) {
   }
 
   try {
-    await persistValues({ provider }, requestedStateRevision);
-    if (resetting || stateRevision !== requestedStateRevision) {
-      await chrome.permissions.remove({ origins: [info.origin] });
-      return;
-    }
+    await chrome.storage.local.set({ provider });
   } catch (error) {
     pendingProvider = null;
     selectedProvider = null;
@@ -839,13 +733,10 @@ function appendHistoryContent(container, label, content) {
   container.append(heading, text);
 }
 
-async function saveConversation(record, revision = stateRevision) {
+async function saveConversation(record) {
   const saved = await chrome.storage.local.get("conversationHistory");
-  if (revision !== stateRevision) return;
-  const updated = AINavigatorHistory.prepend(saved.conversationHistory, record);
-  await persistValues({ conversationHistory: updated }, revision);
-  if (revision !== stateRevision) return;
-  conversationHistory = updated;
+  conversationHistory = AINavigatorHistory.prepend(saved.conversationHistory, record);
+  await chrome.storage.local.set({ conversationHistory });
   renderConversationHistory();
 }
 
@@ -865,19 +756,10 @@ async function checkProgress() {
   const previousPaused = paused;
   const requestedGoal = elements.goal.value.trim();
   const requestedProvider = selectedProvider;
-  const requestedStateRevision = stateRevision;
   const requestedQuestion = elements.progressQuestion.value.trim();
-  if (!confirmPageAnalysis(
-    requestedProvider,
-    "진행 상황 분석",
-    requestedGoal,
-    requestedQuestion,
-    true
-  )) {
-    announce("동의하지 않아 현재 페이지 분석을 시작하지 않았습니다.");
-    return;
-  }
   generatingPlan = true;
+  setRequestLoading("plan", "현재 화면을 다시 읽고 있습니다.");
+  setPlanFeedback("");
   started = false;
   paused = false;
   renderApplyButton();
@@ -900,6 +782,7 @@ async function checkProgress() {
     });
     if (!inspection?.ok) throw new Error(inspection?.error || "페이지 UI를 읽지 못했습니다.");
     const { pageSnapshot } = inspection.response;
+    setRequestLoading("plan", "진행 상황 답변을 AI에서 가져오는 중입니다.");
     currentTargetIds = pageSnapshot.elements.map((element) => element.id);
     const prompt = AINavigatorWorkflow.buildProgressPrompt(
       requestedGoal,
@@ -909,22 +792,15 @@ async function checkProgress() {
       pageSnapshot
     );
     responseCoordinateSpace = "element";
-    await persistValues({
-      goal: elements.goal.value,
-      progressQuestion: elements.progressQuestion.value
-    });
 
     const result = await chrome.runtime.sendMessage({
       type: "navigator:generate-plan",
       provider: requestedProvider,
       prompt,
       pageTabId: pageTab.id,
-      pageSnapshot,
-      stateRevision: requestedStateRevision,
-      expectedGoal: requestedGoal
+      pageSnapshot
     });
     if (!result?.ok) throw new Error(result?.error || "AI에서 진행 상황을 확인하지 못했습니다.");
-    if (stateRevision !== requestedStateRevision) return;
     if (elements.goal.value.trim() !== requestedGoal || activePlan !== previousPlan) {
       throw new Error("요청 중 작업 목표가 바뀌어 받은 진행 안내를 적용하지 않았습니다.");
     }
@@ -935,7 +811,8 @@ async function checkProgress() {
     elements.planResponse.value = result.response.response;
     responseTabId = result.response.tabId;
     renderApplyButton();
-    await persistValues({
+    setPlanFeedback("AI 응답을 받았습니다. 진행 계획을 검증하고 적용하는 중입니다.");
+    await chrome.storage.local.set({
       planResponse: elements.planResponse.value,
       responseTabId,
       responseCoordinateSpace
@@ -950,7 +827,7 @@ async function checkProgress() {
           requestedQuestion || "추가 질문 없음"
         }`,
         response: elements.planResponse.value
-      }, requestedStateRevision);
+      });
     } catch (error) {
       historyError = error;
     }
@@ -960,17 +837,15 @@ async function checkProgress() {
       responseCoordinateSpace,
       true,
       3,
-      currentTargetIds,
-      requestedStateRevision
+      currentTargetIds
     );
     elements.progressQuestion.value = "";
-    await persistValues({ progressQuestion: "" });
+    setPlanFeedback("진행 계획 검증 및 적용이 완료되었습니다.");
     if (historyError) {
       announce(`진행 안내는 적용했지만 대화 기록을 저장하지 못했습니다: ${historyError.message}`);
-    } else if (result.response.persistenceError) {
-      announce(`진행 안내는 적용했지만 창을 닫은 뒤에도 보존하도록 저장하지 못했습니다: ${result.response.persistenceError}`);
     }
   } catch (error) {
+    setPlanFeedback(`진행 상황을 확인하지 못했습니다: ${error.message}`, true);
     let message = error.message;
     if (activePlan === previousPlan) {
       started = previousStarted;
@@ -985,6 +860,7 @@ async function checkProgress() {
     announce(`진행 상황을 확인하지 못했습니다: ${message}`);
   } finally {
     generatingPlan = false;
+    setRequestLoading(null);
     renderApplyButton();
     render();
     renderProvider();
@@ -997,16 +873,9 @@ async function applyPlanResponse(
   coordinateSpace = responseCoordinateSpace,
   continuingPlan = false,
   maxBatchSteps = 3,
-  availableTargetIds = currentTargetIds,
-  revision = stateRevision
+  availableTargetIds = currentTargetIds
 ) {
-  if (revision !== stateRevision) return;
-  const plan = AINavigatorWorkflow.parsePlanResponse(
-    response,
-    maxBatchSteps,
-    availableTargetIds,
-    true
-  );
+  const plan = AINavigatorWorkflow.parsePlanResponse(response, maxBatchSteps, availableTargetIds);
   let retainedStepCount = 0;
   if (continuingPlan && activePlan) {
     const merged = AINavigatorWorkflow.mergeProgressSteps(activePlan.steps, currentStep, plan);
@@ -1021,13 +890,12 @@ async function applyPlanResponse(
     ? coordinateSpace
     : "viewport";
   plan.coordinateSpace = retainsLegacyPageTargets ? "page" : targetCoordinateSpace;
-  await persistValues({
+  await chrome.storage.local.set({
     plan,
     planResponse: response,
     responseTabId: Number.isInteger(tabId) ? tabId : null,
     responseCoordinateSpace: plan.coordinateSpace
-  }, revision);
-  if (revision !== stateRevision) return;
+  });
   activePlan = plan;
   responseTabId = Number.isInteger(tabId) ? tabId : null;
   currentStep = plan.completed
@@ -1050,7 +918,9 @@ async function applyPlanResponse(
 }
 
 function renderApplyButton() {
-  elements.applyPlan.disabled = generatingPlan || !elements.planResponse.value.trim();
+  const hasResponse = Boolean(elements.planResponse.value.trim());
+  elements.applyPlan.hidden = !hasResponse;
+  elements.applyPlan.disabled = generatingPlan || !hasResponse;
 }
 
 async function copyPlanPrompt() {

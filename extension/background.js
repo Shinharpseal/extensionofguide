@@ -13,7 +13,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
 
   if (message?.type === "navigator:ask-ai") {
-    askAI(message.provider, message.question, message.stateRevision)
+    askAI(message.provider, message.question)
       .then((response) => sendResponse({ ok: true, response }))
       .catch((error) => sendResponse({ ok: false, error: error.message }));
     return true;
@@ -27,14 +27,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
 
   if (message?.type === "navigator:generate-plan") {
-    generatePlan(
-      message.provider,
-      message.prompt,
-      message.pageTabId,
-      message.pageSnapshot,
-      message.stateRevision,
-      message.expectedGoal
-    )
+    generatePlan(message.provider, message.prompt, message.pageTabId, message.pageSnapshot)
       .then((response) => sendResponse({ ok: true, response }))
       .catch((error) => sendResponse({ ok: false, error: error.message }));
     return true;
@@ -60,7 +53,7 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   return true;
 });
 
-async function askAI(provider, question, stateRevision) {
+async function askAI(provider, question) {
   const providerInfo = getProviderInfo(provider);
   if (!providerInfo || typeof question !== "string" || !question.trim()) {
     throw new Error("AI 선택 또는 질문이 올바르지 않습니다.");
@@ -93,10 +86,7 @@ async function askAI(provider, question, stateRevision) {
       throw new Error(result?.error || "AI 응답을 가져오지 못했습니다.");
     }
 
-    const persistenceError = await persistResponseIfCurrent(stateRevision, {
-      aiAnswer: result.response
-    });
-    return { response: result.response, persistenceError };
+    return { response: result.response };
   } catch (error) {
     throw new Error(`AI 사이트 연동 실패: ${error.message}`);
   }
@@ -182,14 +172,7 @@ async function inspectPage(expectedPageTabId) {
   return { tabId: pageTab.id, pageSnapshot: inspection.result };
 }
 
-async function generatePlan(
-  provider,
-  prompt,
-  expectedPageTabId,
-  pageSnapshot,
-  stateRevision,
-  expectedGoal
-) {
+async function generatePlan(provider, prompt, expectedPageTabId, pageSnapshot) {
   const providerInfo = getProviderInfo(provider);
   if (!providerInfo || typeof prompt !== "string" || !prompt.trim()
     || !Number.isInteger(expectedPageTabId) || !isValidPageSnapshot(pageSnapshot)) {
@@ -231,55 +214,15 @@ async function generatePlan(
       throw new Error(result?.error || "AI 응답을 가져오지 못했습니다.");
     }
 
-    const persistenceError = await persistResponseIfCurrent(
-      stateRevision,
-      {
-        planResponse: result.response,
-        responseTabId: pageTab.id,
-        responseCoordinateSpace: "element"
-      },
-      expectedGoal
-    );
-    return { response: result.response, tabId: pageTab.id, persistenceError };
+    return { response: result.response, tabId: pageTab.id };
   } catch (error) {
     throw new Error(`AI 사이트 연동 실패: ${error.message}`);
-  }
-}
-
-async function persistResponseIfCurrent(stateRevision, values, expectedGoal) {
-  if (!Number.isInteger(stateRevision)) return null;
-
-  try {
-    const saved = await chrome.storage.local.get(
-      expectedGoal === undefined ? "stateRevision" : ["stateRevision", "goal"]
-    );
-    if ((saved.stateRevision ?? 0) !== stateRevision) return null;
-    if (expectedGoal !== undefined && saved.goal?.trim() !== expectedGoal) return null;
-    const revisionKey = Object.hasOwn(values, "aiAnswer")
-      ? "aiAnswerRevision"
-      : "planResponseRevision";
-    await chrome.storage.local.set({ ...values, [revisionKey]: stateRevision });
-    const latest = await chrome.storage.local.get(["stateRevision", revisionKey]);
-    if ((latest.stateRevision ?? 0) !== stateRevision
-      && latest[revisionKey] === stateRevision) {
-      await chrome.storage.local.remove([...Object.keys(values), revisionKey]);
-    }
-    return null;
-  } catch (error) {
-    return error.message;
   }
 }
 
 function collectPageSnapshot() {
   const targetAttribute = "data-ai-navigator-target-id";
   const maxElements = 250;
-  const sensitiveInputPattern = new RegExp([
-    "password|passcode|pin|credit.?card|cardholder|cc[-_]?(?:number|name|exp)|",
-    "card.?number|card.?exp|expiration|expiry|cvc|cvv|security.?code|",
-    "payment|billing|iban|bank.?account|account.?number|routing.?number|",
-    "social.?security|ssn|resident.?registration|one.?time.?code|otp|",
-    "api.?key|access.?token|secret|주민.?번호|카드.?번호|보안.?코드|비밀번호|결제|계좌"
-  ].join(""), "i");
   const selectors = [
     "button",
     "a[href]",
@@ -299,23 +242,8 @@ function collectPageSnapshot() {
 
   for (const element of document.querySelectorAll(selectors.join(","))) {
     if (elements.length >= maxElements) break;
-    const tag = element.tagName.toLowerCase();
     const type = (element.getAttribute("type") || "").toLowerCase();
     if (type === "password" || type === "hidden" || type === "file") continue;
-    const roleAttribute = (element.getAttribute("role") || "").toLowerCase();
-    const isFormControl = ["input", "textarea", "select"].includes(tag)
-      || element.isContentEditable
-      || ["textbox", "combobox", "searchbox"].includes(roleAttribute);
-    const sensitiveMetadata = [
-      type,
-      roleAttribute,
-      element.getAttribute("name"),
-      element.getAttribute("id"),
-      element.getAttribute("autocomplete"),
-      element.getAttribute("aria-label"),
-      element.getAttribute("placeholder")
-    ].filter(Boolean).join(" ");
-    if (isFormControl && sensitiveInputPattern.test(sensitiveMetadata)) continue;
 
     const rect = element.getBoundingClientRect();
     const style = getComputedStyle(element);
@@ -333,7 +261,8 @@ function collectPageSnapshot() {
     }
     usedIds.add(id);
 
-    const role = roleAttribute || ({
+    const tag = element.tagName.toLowerCase();
+    const role = element.getAttribute("role") || ({
       a: "link",
       button: "button",
       h1: "heading",
@@ -346,12 +275,13 @@ function collectPageSnapshot() {
     }[tag] || tag);
     const label = [
       element.getAttribute("aria-label"),
-      isFormControl ? element.getAttribute("placeholder") : ""
+      element.getAttribute("title"),
+      element.getAttribute("placeholder")
     ].find((value) => value?.trim())?.trim().slice(0, 160) || "";
-    const text = isFormControl
+    const text = ["input", "textarea", "select"].includes(tag)
       || element.isContentEditable
       ? ""
-      : (element.innerText || "").replace(/\s+/g, " ").trim().slice(0, 160);
+      : (element.innerText || element.textContent || "").replace(/\s+/g, " ").trim().slice(0, 160);
 
     elements.push({
       id,
