@@ -173,10 +173,10 @@ elements.openAI.addEventListener("click", async () => {
         .sort((left, right) => Number(right.active) - Number(left.active) || right.id - left.id)[0]
       : null;
     const tab = existingTab
-      ? await chrome.tabs.update(existingTab.id, { active: true })
+      ? existingTab
       : await chrome.tabs.create({
         url: provider.url,
-        active: true,
+        active: false,
         ...(Number.isInteger(currentWindowId) ? { windowId: currentWindowId } : {})
       });
     if (!Number.isInteger(tab?.id)) throw new Error("AI 웹사이트 탭을 열지 못했습니다.");
@@ -186,8 +186,8 @@ elements.openAI.addEventListener("click", async () => {
     if (providerConnection !== "connected") providerConnection = "disconnected";
     renderProvider();
     announce(permitted
-      ? `${provider.name} 웹사이트 탭을 열었습니다. 로그인한 뒤 '03 · 연결 확인'을 누르세요.`
-      : `${provider.name} 웹사이트를 열었습니다. 연결하려면 AI를 다시 선택해 사이트 접근 권한을 허용한 뒤 연결을 확인하세요.`);
+      ? `${provider.name} 웹사이트를 백그라운드 탭으로 열었습니다. 로그인이 필요하면 해당 탭에서 로그인한 뒤 이 페이지로 돌아와 '03 · 연결 확인'을 누르세요.`
+      : `${provider.name} 웹사이트를 백그라운드 탭으로 열었습니다. 연결하려면 AI를 다시 선택해 사이트 접근 권한을 허용한 뒤 연결을 확인하세요.`);
   } catch (error) {
     announce(`AI 웹사이트를 열지 못했습니다: ${error.message}`);
   }
