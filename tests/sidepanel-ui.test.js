@@ -52,13 +52,12 @@ test("requires opening the AI website before the connection check is enabled", (
   assert.match(script, /elements\.checkConnection\.disabled = busy \|\| !provider \|\| !providerTabOpened/);
 });
 
-test("opens the provider in a background tab in the current window without requiring host access first", () => {
+test("opens the provider in the current window without requiring host access first", () => {
   assert.match(script, /urlPattern: "https:\/\/gemini\.google\.com\/\*"/);
   assert.match(script, /urlPattern: "https:\/\/chatgpt\.com\/\*"/);
   assert.match(script, /const tabs = permitted\s*\?\s*await chrome\.tabs\.query\(\{ url: provider\.urlPattern \}\)\s*:\s*\[\]/);
   assert.match(script, /\.filter\(\(tab\) => Number\.isInteger\(tab\.id\) && tab\.windowId === currentWindowId\)/);
-  assert.match(script, /chrome\.tabs\.create\(\{\s*url: provider\.url,\s*active: false,\s*\.\.\.\(Number\.isInteger\(currentWindowId\) \? \{ windowId: currentWindowId \} : \{\}\)/);
-  assert.match(script, /const tab = existingTab\s*\?\s*existingTab\s*:\s*await chrome\.tabs\.create/);
+  assert.match(script, /chrome\.tabs\.create\(\{\s*url: provider\.url,\s*active: true,\s*\.\.\.\(Number\.isInteger\(currentWindowId\) \? \{ windowId: currentWindowId \} : \{\}\)/);
   assert.match(script, /announce\(permitted\s*\?/);
 });
 

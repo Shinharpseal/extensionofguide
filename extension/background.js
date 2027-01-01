@@ -230,20 +230,7 @@ function collectPageSnapshot() {
   const prefix = Math.random().toString(36).slice(2, 10);
   let nextId = 0;
 
-  const candidates = [];
-  const roots = [document];
-  const visitedRoots = new Set();
-  while (roots.length) {
-    const root = roots.shift();
-    if (visitedRoots.has(root)) continue;
-    visitedRoots.add(root);
-    candidates.push(...root.querySelectorAll(selectors.join(",")));
-    for (const element of root.querySelectorAll("*")) {
-      if (element.shadowRoot) roots.push(element.shadowRoot);
-    }
-  }
-
-  for (const element of new Set(candidates)) {
+  for (const element of document.querySelectorAll(selectors.join(","))) {
     if (elements.length >= maxElements) break;
     const type = (element.getAttribute("type") || "").toLowerCase();
     if (type === "password" || type === "hidden" || type === "file") continue;
