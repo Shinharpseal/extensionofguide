@@ -53,8 +53,17 @@ test("requires opening the AI website before the connection check is enabled", (
 });
 
 test("opens the provider in the current window without requiring host access first", () => {
+  assert.match(script, /urlPattern: "https:\/\/gemini\.google\.com\/\*"/);
+  assert.match(script, /urlPattern: "https:\/\/chatgpt\.com\/\*"/);
   assert.match(script, /const tabs = permitted\s*\?\s*await chrome\.tabs\.query\(\{ url: provider\.urlPattern \}\)\s*:\s*\[\]/);
   assert.match(script, /\.filter\(\(tab\) => Number\.isInteger\(tab\.id\) && tab\.windowId === currentWindowId\)/);
   assert.match(script, /chrome\.tabs\.create\(\{\s*url: provider\.url,\s*active: true,\s*\.\.\.\(Number\.isInteger\(currentWindowId\) \? \{ windowId: currentWindowId \} : \{\}\)/);
   assert.match(script, /announce\(permitted\s*\?/);
+});
+
+test("shows AI-site recovery steps whenever an AI request fails", () => {
+  assert.match(script, /function getAIRecoveryHint\(\) \{\s*return " '02 · AI 웹사이트 열기'.*'03 · 연결 확인'/);
+  assert.ok(script.includes("질문을 처리하지 못했습니다: ${error.message}${getAIRecoveryHint()}"));
+  assert.ok(script.includes("const message = `${error.message}${getAIRecoveryHint()}`;"));
+  assert.ok(script.includes("진행 상황을 확인하지 못했습니다: ${message}"));
 });

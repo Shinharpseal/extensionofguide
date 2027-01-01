@@ -213,8 +213,12 @@ async function sendQuestion() {
     elements.aiQuestion.focus();
     return;
   }
-  if (!getProviderInfo(selectedProvider) || providerConnection !== "connected") {
-    announce("먼저 Gemini 또는 ChatGPT 연결을 확인하세요.");
+  if (!getProviderInfo(selectedProvider)) {
+    announce("먼저 Gemini 또는 ChatGPT를 선택하세요.");
+    return;
+  }
+  if (providerConnection !== "connected") {
+    announce("AI 답변을 받으려면 '02 · AI 웹사이트 열기'로 사이트를 열고 로그인한 뒤 '03 · 연결 확인'을 눌러 주세요.");
     return;
   }
 
@@ -250,7 +254,7 @@ async function sendQuestion() {
     }
     announce("AI 답변을 받았습니다.");
   } catch (error) {
-    announce(`질문을 처리하지 못했습니다: ${error.message}${getAIRecoveryHint(error)}`);
+    announce(`질문을 처리하지 못했습니다: ${error.message}${getAIRecoveryHint()}`);
   } finally {
     sendingQuestion = false;
     setRequestLoading(null);
@@ -319,7 +323,7 @@ async function generateOverview() {
       ? `전체 흐름은 생성했지만 이전 대화에 저장하지 못했습니다: ${historyError.message}`
       : "전체적인 흐름 가이드를 생성했습니다.");
   } catch (error) {
-    const message = `${error.message}${getAIRecoveryHint(error)}`;
+    const message = `${error.message}${getAIRecoveryHint()}`;
     setOverviewFeedback(`전체 흐름을 만들지 못했습니다: ${message}`, true);
     announce(`전체 흐름을 만들지 못했습니다: ${message}`);
   } finally {
@@ -436,7 +440,7 @@ elements.generatePlan.addEventListener("click", async () => {
       announce(`계획은 적용했지만 대화 기록을 저장하지 못했습니다: ${historyError.message}`);
     }
   } catch (error) {
-    const message = `${error.message}${getAIRecoveryHint(error)}`;
+    const message = `${error.message}${getAIRecoveryHint()}`;
     setPlanFeedback(`계획을 만들지 못했습니다: ${message}`, true);
     announce(`계획을 만들지 못했습니다: ${message}`);
   } finally {
@@ -677,11 +681,8 @@ function announce(message) {
   elements.notice.textContent = message;
 }
 
-function getAIRecoveryHint(error) {
-  const message = error instanceof Error ? error.message : String(error);
-  return /AI 사이트 연동 실패|대기 시간이 초과|AI 응답을 가져오지 못했습니다/.test(message)
-    ? " AI 웹사이트 열기로 AI 탭을 확인하고 로그인 상태를 확인한 뒤 연결 확인을 다시 눌러 주세요."
-    : "";
+function getAIRecoveryHint() {
+  return " '02 · AI 웹사이트 열기'로 AI 사이트를 열어 로그인과 응답 상태를 확인하고, '03 · 연결 확인'을 다시 눌러 주세요.";
 }
 
 function setRequestLoading(kind, message) {
@@ -850,13 +851,13 @@ async function refreshProviderConnection(provider, notify = false) {
     if (notify) {
       announce(providerConnection === "connected"
         ? `${getProviderInfo(provider).name} AI 입력창 연결됨.`
-        : `${getProviderInfo(provider).name} 입력창을 찾지 못했습니다. 로그인 상태와 AI 사이트를 확인해 주세요.`);
+        : `${getProviderInfo(provider).name} 입력창을 찾지 못했습니다. '02 · AI 웹사이트 열기'로 사이트를 열고 로그인한 뒤 다시 확인해 주세요.`);
     }
   } catch (error) {
     if (selectedProvider !== provider) return;
     providerConnection = "disconnected";
     renderProvider();
-    if (notify) announce(`${getProviderInfo(provider).name} 연결 확인 실패: ${error.message}`);
+    if (notify) announce(`${getProviderInfo(provider).name} 연결 확인 실패: ${error.message} '02 · AI 웹사이트 열기'로 사이트를 열고 로그인한 뒤 다시 확인해 주세요.`);
   }
 }
 
@@ -1202,6 +1203,7 @@ function getProviderInfo(provider) {
     return {
       name: "Gemini",
       url: "https://gemini.google.com/app",
+      urlPattern: "https://gemini.google.com/*",
       origin: "https://gemini.google.com/*"
     };
   }
@@ -1209,6 +1211,7 @@ function getProviderInfo(provider) {
     return {
       name: "ChatGPT",
       url: "https://chatgpt.com/",
+      urlPattern: "https://chatgpt.com/*",
       origin: "https://chatgpt.com/*"
     };
   }
