@@ -1,6 +1,9 @@
 const elements = {
   goal: document.querySelector("#goal-input"),
   reset: document.querySelector("#reset-button"),
+  openGuide: document.querySelector("#open-guide-button"),
+  guideDialog: document.querySelector("#guide-dialog"),
+  closeGuide: document.querySelector("#close-guide-button"),
   providerStatus: document.querySelector("#provider-status"),
   providerGemini: document.querySelector("#provider-gemini"),
   providerChatGPT: document.querySelector("#provider-chatgpt"),
@@ -54,6 +57,8 @@ let started = false;
 let paused = false;
 let completed = false;
 let selectedProvider = null;
+let providerTabOpened = false;
+let providerTabId = null;
 let overviewPlan = null;
 let activePlan = null;
 let responseTabId = null;
@@ -123,22 +128,51 @@ async function initialize() {
     }
   }
   render();
-  if (getProviderInfo(selectedProvider)) {
-    refreshProviderConnection(selectedProvider);
-  }
 }
 
 elements.providerGemini.addEventListener("click", () => selectProvider("gemini").catch(showError));
 elements.providerChatGPT.addEventListener("click", () => selectProvider("chatgpt").catch(showError));
 elements.buildOverview.addEventListener("click", () => generateOverview());
+elements.openGuide.addEventListener("click", () => elements.guideDialog.showModal());
+elements.closeGuide.addEventListener("click", () => elements.guideDialog.close());
+chrome.tabs.onRemoved.addListener((tabId) => {
+  if (tabId !== providerTabId) return;
+  providerTabId = null;
+  providerTabOpened = false;
+  providerConnection = "disconnected";
+  renderProvider();
+  announce("AI 웹사이트 탭이 닫혔습니다. 다시 열고 연결을 확인해 주세요.");
+});
 
 elements.openAI.addEventListener("click", async () => {
   const provider = getProviderInfo(selectedProvider);
   if (!provider) return;
 
   try {
-    await chrome.tabs.create({ url: provider.url, active: true });
-    announce(`${provider.name} 웹사이트를 열었습니다. 로그인과 대화는 해당 탭에서 직접 진행하세요.`);
+    const permitted = await chrome.permissions.contains({ origins: [provider.origin] });
+    if (!permitted) {
+      providerTabOpened = false;
+      providerTabId = null;
+      providerConnection = "disconnected";
+      renderProvider();
+      announce(`${provider.name} 사이트 접근 권한이 필요합니다. AI를 다시 선택해 권한을 요청해 주세요.`);
+      return;
+    }
+
+    const tabs = await chrome.tabs.query({ url: provider.urlPattern });
+    const existingTab = tabs
+      .filter((tab) => Number.isInteger(tab.id))
+      .sort((left, right) => Number(right.active) - Number(left.active) || right.id - left.id)[0];
+    const tab = existingTab
+      ? await chrome.tabs.update(existingTab.id, { active: true })
+      : await chrome.tabs.create({ url: provider.url, active: true });
+    if (!Number.isInteger(tab?.id)) throw new Error("AI 웹사이트 탭을 열지 못했습니다.");
+
+    providerTabOpened = true;
+    providerTabId = tab.id;
+    if (providerConnection !== "connected") providerConnection = "disconnected";
+    renderProvider();
+    announce(`${provider.name} 웹사이트 탭을 열었습니다. 로그인한 뒤 '03 · 연결 확인'을 누르세요.`);
   } catch (error) {
     announce(`AI 웹사이트를 열지 못했습니다: ${error.message}`);
   }
@@ -155,6 +189,8 @@ elements.disconnect.addEventListener("click", async () => {
     }
     await chrome.storage.local.remove("provider");
     selectedProvider = null;
+    providerTabOpened = false;
+    providerTabId = null;
     providerConnection = "disconnected";
     renderProvider();
     announce(`${provider?.name ?? "AI"} 연결과 사이트 접근 권한을 해제했습니다. 이미 열린 AI 탭은 직접 닫아 주세요.`);
@@ -211,7 +247,7 @@ async function sendQuestion() {
     }
     announce("AI 답변을 받았습니다.");
   } catch (error) {
-    announce(`질문을 처리하지 못했습니다: ${error.message}`);
+    announce(`질문을 처리하지 못했습니다: ${error.message}${getAIRecoveryHint(error)}`);
   } finally {
     sendingQuestion = false;
     setRequestLoading(null);
@@ -280,8 +316,9 @@ async function generateOverview() {
       ? `전체 흐름은 생성했지만 이전 대화에 저장하지 못했습니다: ${historyError.message}`
       : "전체적인 흐름 가이드를 생성했습니다.");
   } catch (error) {
-    setOverviewFeedback(`전체 흐름을 만들지 못했습니다: ${error.message}`, true);
-    announce(`전체 흐름을 만들지 못했습니다: ${error.message}`);
+    const message = `${error.message}${getAIRecoveryHint(error)}`;
+    setOverviewFeedback(`전체 흐름을 만들지 못했습니다: ${message}`, true);
+    announce(`전체 흐름을 만들지 못했습니다: ${message}`);
   } finally {
     generatingOverview = false;
     elements.overviewLoading.hidden = true;
@@ -396,8 +433,9 @@ elements.generatePlan.addEventListener("click", async () => {
       announce(`계획은 적용했지만 대화 기록을 저장하지 못했습니다: ${historyError.message}`);
     }
   } catch (error) {
-    setPlanFeedback(`계획을 만들지 못했습니다: ${error.message}`, true);
-    announce(`계획을 만들지 못했습니다: ${error.message}`);
+    const message = `${error.message}${getAIRecoveryHint(error)}`;
+    setPlanFeedback(`계획을 만들지 못했습니다: ${message}`, true);
+    announce(`계획을 만들지 못했습니다: ${message}`);
   } finally {
     generatingPlan = false;
     setRequestLoading(null);
@@ -636,6 +674,13 @@ function announce(message) {
   elements.notice.textContent = message;
 }
 
+function getAIRecoveryHint(error) {
+  const message = error instanceof Error ? error.message : String(error);
+  return /AI 사이트 연동 실패|대기 시간이 초과|AI 응답을 가져오지 못했습니다/.test(message)
+    ? " AI 웹사이트 열기로 AI 탭을 확인하고 로그인 상태를 확인한 뒤 연결 확인을 다시 눌러 주세요."
+    : "";
+}
+
 function setRequestLoading(kind, message) {
   elements.questionLoading.hidden = kind !== "question";
   elements.planLoading.hidden = kind !== "plan";
@@ -673,17 +718,29 @@ async function selectProvider(provider) {
     try {
       permitted = await chrome.permissions.request({ origins: [info.origin] });
     } catch (error) {
+      providerTabOpened = false;
+      providerTabId = null;
       providerConnection = "disconnected";
       renderProvider();
       throw error;
     }
     if (!permitted) {
+      providerTabOpened = false;
+      providerTabId = null;
       providerConnection = "disconnected";
       renderProvider();
       announce(`${info.name} 사이트 접근 권한을 허용해야 사용할 수 있습니다. 다시 선택하면 권한 요청을 다시 표시합니다.`);
       return;
     }
-    await refreshProviderConnection(provider, true);
+    if (providerTabOpened && providerConnection === "connected") {
+      announce(`${info.name} 입력창 연결이 이미 확인되었습니다.`);
+      return;
+    }
+    providerConnection = "disconnected";
+    renderProvider();
+    announce(providerTabOpened
+      ? `${info.name} 탭에서 로그인한 뒤 '03 · 연결 확인'을 누르세요.`
+      : `${info.name} 사이트 권한이 준비되었습니다. '02 · AI 웹사이트 열기'를 누른 뒤 연결을 확인하세요.`);
     return;
   }
 
@@ -719,12 +776,16 @@ async function selectProvider(provider) {
       if (!oldPermissionRemoved) throw new Error(`${previousProvider.name} 사이트 권한을 해제하지 못했습니다.`);
       await chrome.storage.local.remove("provider");
       selectedProvider = null;
+      providerTabOpened = false;
+      providerTabId = null;
       providerConnection = "disconnected";
       renderProvider();
     } catch (error) {
       pendingProvider = null;
       if (oldPermissionRemoved) {
         selectedProvider = null;
+        providerTabOpened = false;
+        providerTabId = null;
         providerConnection = "disconnected";
       } else {
         providerConnection = previousConnection;
@@ -745,6 +806,8 @@ async function selectProvider(provider) {
   } catch (error) {
     pendingProvider = null;
     selectedProvider = null;
+    providerTabOpened = false;
+    providerTabId = null;
     providerConnection = "disconnected";
     try {
       await chrome.permissions.remove({ origins: [info.origin] });
@@ -755,14 +818,20 @@ async function selectProvider(provider) {
     throw error;
   }
   selectedProvider = provider;
+  providerTabOpened = false;
+  providerTabId = null;
   pendingProvider = null;
-  providerConnection = "connecting";
+  providerConnection = "disconnected";
   renderProvider();
-  await refreshProviderConnection(provider, true);
+  announce(`${info.name}을 선택했습니다. '02 · AI 웹사이트 열기'를 눌러 로그인한 뒤 연결을 확인하세요.`);
 }
 
 async function refreshProviderConnection(provider, notify = false) {
   if (!getProviderInfo(provider)) return;
+  if (!providerTabOpened) {
+    announce("먼저 '02 · AI 웹사이트 열기'를 눌러 AI 사이트 탭을 열어 주세요.");
+    return;
+  }
   providerConnection = "connecting";
   renderProvider();
   try {
@@ -805,11 +874,12 @@ function renderProvider() {
       : providerConnection === "connecting" ? `${provider.name} 연결 확인 중…`
         : providerConnection === "disconnecting" ? `${provider.name} 연결 해제 중…`
           : providerConnection === "switching" ? `${provider.name} 변경 중…`
-          : `${provider.name} 연결 끊김`;
+          : providerTabOpened ? `${provider.name} 사이트 열림 · 연결 확인 필요`
+            : `${provider.name} 선택됨 · 사이트 열기 필요`;
   elements.providerGemini.disabled = busy;
   elements.providerChatGPT.disabled = busy;
   elements.openAI.disabled = busy || !provider;
-  elements.checkConnection.disabled = busy || !provider;
+  elements.checkConnection.disabled = busy || !provider || !providerTabOpened;
   elements.disconnect.disabled = busy || !provider;
   elements.buildOverview.disabled = busy
     || providerConnection !== "connected"
@@ -1012,8 +1082,8 @@ async function checkProgress() {
       announce(`진행 안내는 적용했지만 대화 기록을 저장하지 못했습니다: ${historyError.message}`);
     }
   } catch (error) {
-    setPlanFeedback(`진행 상황을 확인하지 못했습니다: ${error.message}`, true);
-    let message = error.message;
+    setPlanFeedback(`진행 상황을 확인하지 못했습니다: ${error.message}${getAIRecoveryHint(error)}`, true);
+    let message = `${error.message}${getAIRecoveryHint(error)}`;
     if (activePlan === previousPlan) {
       started = previousStarted;
       paused = previousPaused;

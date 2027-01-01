@@ -67,7 +67,7 @@ async function askAI(provider, question) {
     throw new Error("AI 사이트 연결에 사용할 브라우저 창을 찾지 못했습니다.");
   }
 
-  const aiTab = await getOrCreateProviderTab(providerInfo, activeTab);
+  const aiTab = await getExistingProviderTab(providerInfo);
   if (typeof aiTab.id !== "number") throw new Error("AI 사이트 탭을 열지 못했습니다.");
 
   try {
@@ -99,21 +99,11 @@ async function checkProviderConnection(provider) {
   const permitted = await chrome.permissions.contains({ origins: [providerInfo.origin] });
   if (!permitted) throw new Error("AI 사이트 접근 권한이 없습니다.");
 
-  const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
-  if (!Number.isInteger(activeTab?.windowId)) {
-    throw new Error("AI 사이트 연결을 확인할 브라우저 창을 찾지 못했습니다.");
-  }
-
   const providerTabs = await chrome.tabs.query({ url: providerInfo.urlPattern });
   const aiTab = providerTabs
     .filter((tab) => typeof tab.id === "number")
-    .sort((left, right) => Number(right.active) - Number(left.active) || right.id - left.id)[0]
-    ?? await chrome.tabs.create({
-      url: providerInfo.url,
-      active: false,
-      windowId: activeTab.windowId
-    });
-  if (typeof aiTab.id !== "number") throw new Error("AI 사이트 탭을 열지 못했습니다.");
+    .sort((left, right) => Number(right.active) - Number(left.active) || right.id - left.id)[0];
+  if (!aiTab) return { connected: false };
 
   await waitForTabComplete(aiTab.id);
   for (let attempt = 0; attempt < 10; attempt += 1) {
@@ -193,7 +183,7 @@ async function generatePlan(provider, prompt, expectedPageTabId, pageSnapshot) {
     throw new Error("페이지 UI를 읽을 수 없습니다. 일반 웹페이지를 열고 다시 시작해 주세요.");
   }
 
-  const aiTab = await getOrCreateProviderTab(providerInfo, pageTab);
+  const aiTab = await getExistingProviderTab(providerInfo);
   if (typeof aiTab.id !== "number") {
     throw new Error("AI 사이트 탭을 열지 못했습니다.");
   }
@@ -333,18 +323,16 @@ function isValidPageSnapshot(snapshot) {
     )));
 }
 
-async function getOrCreateProviderTab(providerInfo, pageTab) {
+async function getExistingProviderTab(providerInfo) {
   const tabs = await chrome.tabs.query({ url: providerInfo.urlPattern });
   const existing = tabs
-    .filter((tab) => tab.id !== pageTab.id && typeof tab.id === "number")
+    .filter((tab) => typeof tab.id === "number")
     .sort((left, right) => Number(right.active) - Number(left.active) || right.id - left.id)[0];
 
-  if (existing) return existing;
-  return chrome.tabs.create({
-    url: providerInfo.url,
-    active: false,
-    windowId: pageTab.windowId
-  });
+  if (!existing) {
+    throw new Error("AI 웹사이트 탭이 열려 있지 않습니다. AI 웹사이트를 열고 로그인한 뒤 연결을 확인해 주세요.");
+  }
+  return existing;
 }
 
 function getProviderInfo(provider) {

@@ -102,6 +102,90 @@ button {
   stroke-width: 1.7;
 }
 
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.topbar-actions .guide-button {
+  min-height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: #4e5e73;
+  font-weight: 600;
+}
+
+.topbar-actions .guide-button:hover {
+  background: #f3f5f7;
+}
+
+.guide-dialog {
+  width: min(460px, calc(100vw - 32px));
+  max-height: 85vh;
+  overflow: auto;
+  margin: auto;
+  padding: 17px;
+  border: 1px solid #dfe3e8;
+  border-radius: 9px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  box-shadow: 0 16px 48px #10182833;
+}
+
+.guide-dialog::backdrop {
+  background: #17203366;
+}
+
+.guide-dialog-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.guide-dialog-heading .eyebrow {
+  margin-bottom: 3px;
+  color: var(--blue);
+}
+
+.guide-dialog-heading h2 {
+  margin: 0;
+  font-size: 19px;
+}
+
+.guide-steps {
+  display: grid;
+  gap: 11px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.guide-steps li {
+  padding-left: 3px;
+  color: #3f4a59;
+  font-size: 12px;
+}
+
+.guide-steps strong,
+.guide-steps span {
+  display: block;
+}
+
+.guide-steps strong {
+  margin-bottom: 2px;
+  color: var(--ink);
+}
+
+.guide-steps span {
+  color: var(--muted);
+  line-height: 1.55;
+}
+
 main {
   width: 100%;
   max-width: 510px;
@@ -177,6 +261,28 @@ h1 span {
   margin: 0;
   font-size: 13px;
   font-weight: 650;
+}
+
+.section-title-group {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.section-order {
+  display: inline-grid;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  place-items: center;
+  border: 1px solid #dce6f6;
+  border-radius: 50%;
+  background: #f4f7fc;
+  color: var(--blue-dark);
+  font-size: 9px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .optional,
@@ -287,6 +393,17 @@ textarea:focus {
   color: #596372;
   font-size: 13px;
   font-weight: 600;
+}
+
+.answer-label-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 5px;
+}
+
+.answer-label-group .field-label {
+  margin: 0;
 }
 
 .ask-section #ai-answer {

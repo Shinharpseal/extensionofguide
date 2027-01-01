@@ -118,6 +118,43 @@ test("sends a plain AI question through a background provider tab", async () => 
   assert.equal("screenshot" in sentMessages[0].message, false);
 });
 
+test("asks the user to open the AI site instead of silently creating a hidden tab", async () => {
+  const runtimeListeners = [];
+  let createdTab = false;
+  const pageTab = { id: 11, windowId: 1, url: "https://example.com/settings" };
+  const chrome = {
+    runtime: {
+      onInstalled: { addListener() {} },
+      onMessage: { addListener(listener) { runtimeListeners.push(listener); } }
+    },
+    sidePanel: { setPanelBehavior: async () => {} },
+    permissions: { contains: async () => true },
+    tabs: {
+      query: async (query) => query.active ? [pageTab] : [],
+      create: async () => {
+        createdTab = true;
+        throw new Error("AI tabs must be opened explicitly");
+      },
+      sendMessage: async () => {
+        throw new Error("no provider tab should receive a message");
+      }
+    }
+  };
+  vm.runInNewContext(source, { chrome, console, Promise, Error, Number });
+
+  const response = await new Promise((resolve) => {
+    assert.equal(runtimeListeners[0]({
+      type: "navigator:ask-ai",
+      provider: "chatgpt",
+      question: "테스트 질문"
+    }, {}, resolve), true);
+  });
+
+  assert.equal(response.ok, false);
+  assert.match(response.error, /AI 웹사이트 탭이 열려 있지 않습니다/);
+  assert.equal(createdTab, false);
+});
+
 test("sends a plan request through the already-open selected AI tab", async () => {
   const runtimeListeners = [];
   const queries = [];
@@ -294,4 +331,45 @@ test("reports a provider as connected when its composer is ready", async () => {
   assert.equal(executeCalls.length, 1);
   assert.equal(executeCalls[0].target.tabId, aiTab.id);
   assert.equal(typeof executeCalls[0].func, "function");
+});
+
+test("does not create an AI site tab when checking an unopened provider", async () => {
+  const runtimeListeners = [];
+  let createdTab = false;
+  let injectedScript = false;
+  const chrome = {
+    runtime: {
+      onInstalled: { addListener() {} },
+      onMessage: { addListener(listener) { runtimeListeners.push(listener); } }
+    },
+    sidePanel: { setPanelBehavior: async () => {} },
+    permissions: { contains: async () => true },
+    tabs: {
+      query: async () => [],
+      create: async () => {
+        createdTab = true;
+        throw new Error("connection checks must not open AI tabs");
+      },
+      onUpdated: { addListener() {}, removeListener() {} }
+    },
+    scripting: {
+      executeScript: async () => {
+        injectedScript = true;
+        return [];
+      }
+    }
+  };
+  vm.runInNewContext(source, { chrome, console, setTimeout, clearTimeout, Promise, Error, Number });
+
+  const response = await new Promise((resolve) => {
+    assert.equal(runtimeListeners[0]({
+      type: "navigator:check-provider",
+      provider: "gemini"
+    }, {}, resolve), true);
+  });
+
+  assert.equal(response.ok, true);
+  assert.equal(response.response.connected, false);
+  assert.equal(createdTab, false);
+  assert.equal(injectedScript, false);
 });

@@ -1,0 +1,53 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const test = require("node:test");
+
+const html = fs.readFileSync(
+  new URL("../extension/sidepanel.html", `file://${__filename}`),
+  "utf8"
+);
+const script = fs.readFileSync(
+  new URL("../extension/sidepanel.js", `file://${__filename}`),
+  "utf8"
+);
+
+test("shows the setup, question, tutorial, and progress sections in order", () => {
+  const sectionIds = [
+    "providers-label",
+    "goal-label",
+    "overview-title",
+    "ask-title",
+    "ai-answer",
+    "workflow-title",
+    "tutorial-title",
+    "progress-question-title",
+    "plan-response-label"
+  ];
+  const positions = sectionIds.map((id) => html.indexOf(`id="${id}"`));
+
+  assert.ok(positions.every((position) => position >= 0));
+  assert.deepEqual(positions, [...positions].sort((left, right) => left - right));
+});
+
+test("places a usable quick-start guide beside reset", () => {
+  const guideButton = html.indexOf('id="open-guide-button"');
+  const resetButton = html.indexOf('id="reset-button"');
+
+  assert.ok(guideButton >= 0 && resetButton > guideButton);
+  assert.match(html, /<dialog[^>]*id="guide-dialog"/);
+  assert.match(script, /guideDialog\.showModal\(\)/);
+  assert.match(script, /guideDialog\.close\(\)/);
+  assert.match(html, /01 · AI 선택/);
+  assert.match(html, /11 · AI 응답/);
+});
+
+test("requires opening the AI website before the connection check is enabled", () => {
+  const openButton = html.indexOf('id="open-ai-button"');
+  const connectButton = html.indexOf('id="check-connection-button"');
+
+  assert.ok(openButton >= 0 && connectButton > openButton);
+  assert.match(html, /id="open-ai-button"[^>]*disabled>02 · AI 웹사이트 열기/);
+  assert.match(html, /id="check-connection-button"[^>]*disabled>03 · 연결 확인/);
+  assert.match(script, /providerTabOpened = true;\s*providerTabId = tab\.id/);
+  assert.match(script, /elements\.checkConnection\.disabled = busy \|\| !provider \|\| !providerTabOpened/);
+});
