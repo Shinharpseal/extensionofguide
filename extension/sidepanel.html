@@ -10,7 +10,7 @@
     <div class="app-shell">
       <header class="topbar">
         <a class="brand" href="#" aria-label="AI Navigator 홈">
-          <img src="assets/ai-navigator-logo.png" alt="" width="26" height="26">
+          <img src="assets/ai-navigator-logo.svg" alt="" width="40" height="40">
           <span class="brand-name">AI Navigator</span>
           <span class="version">v0.3</span>
         </a>
@@ -52,22 +52,27 @@
           <p class="field-note">연결 상태는 AI 사이트의 입력창으로 확인합니다. 로그인은 해당 사이트에서 완료해야 합니다.</p>
         </section>
 
+        <section class="ask-section" aria-labelledby="ask-title">
+          <div class="section-heading">
+            <h2 id="ask-title">AI에게 질문</h2>
+            <span class="status-text">백그라운드 탭 사용</span>
+          </div>
+          <textarea id="ai-question" rows="3" maxlength="4000" placeholder="ChatGPT나 Gemini에 보낼 질문을 입력하세요."></textarea>
+          <button class="button button-primary workflow-button" id="ask-ai-button" type="button" disabled>질문 보내기</button>
+          <label class="field-label" for="ai-answer">AI 답변</label>
+          <textarea id="ai-answer" rows="6" readonly placeholder="AI 답변이 여기에 표시됩니다."></textarea>
+          <p class="field-note">선택한 AI 사이트의 탭은 백그라운드에서 유지됩니다. 질문과 답변은 이전 대화에 저장됩니다.</p>
+        </section>
+
         <section class="workflow-section" aria-labelledby="workflow-title">
           <div class="section-heading">
             <h2 id="workflow-title">화면 기반 작업 순서</h2>
-            <span class="status-text">목표 + 전체 페이지</span>
+            <span class="status-text">목표 + 현재 DOM</span>
           </div>
           <button class="button button-secondary workflow-button" id="build-plan-prompt-button" type="button" disabled>
-            전체 페이지 캡처와 함께 AI에게 계획 요청
+            현재 UI 요소로 AI에게 계획 요청
           </button>
-          <p class="field-note privacy-note">계획 요청 또는 진행 확인을 누르면 현재 웹페이지 전체를 세로로 캡처해 목표와 함께 선택한 AI 사이트로 전송합니다. 최신 캡처 1장은 이 기기의 확장 프로그램 저장소에 보관되며, 새 캡처로 교체하거나 직접 삭제할 수 있습니다. 민감한 내용이 없는지 먼저 확인하세요.</p>
-          <div class="capture-preview" id="capture-preview" hidden>
-            <div class="capture-preview-header">
-              <span id="capture-status">저장된 전체 페이지 캡처</span>
-              <button class="text-button" id="delete-capture-button" type="button">캡처 삭제</button>
-            </div>
-            <img id="capture-image" alt="AI에 전송할 화면 캡처 미리보기">
-          </div>
+          <p class="field-note privacy-note">요청 시 사이드 패널이 열린 상태의 현재 화면에서 보이는 UI 요소(최대 250개)의 역할·레이블·짧은 텍스트·위치를 선택한 AI 사이트로 전송합니다. 입력값은 읽지 않지만 페이지에 보이는 텍스트에 민감한 정보가 있을 수 있습니다. 대상 요소를 찾지 못하면 새 계획을 요청하세요.</p>
           <label class="field-label" for="plan-prompt">요청문</label>
           <textarea id="plan-prompt" rows="7" readonly hidden></textarea>
           <button class="text-button copy-button" id="copy-plan-prompt-button" type="button" hidden>요청문 복사</button>
@@ -85,7 +90,7 @@
             <button class="button button-secondary workflow-button" id="check-progress-button" type="button" disabled>
               현재 화면 확인 및 다음 단계 요청
             </button>
-            <p class="field-note">단계 끝에서 다음을 누르면 전체 페이지를 다시 캡처해 완료 여부와 다음 단계를 AI가 확인합니다.</p>
+            <p class="field-note">단계 끝에서 다음을 누르면 현재 UI 요소를 다시 읽어 완료 여부와 다음 단계를 AI가 확인합니다.</p>
           </div>
         </section>
 
@@ -106,7 +111,7 @@
             <span class="step-number" id="step-number">01</span>
             <div>
               <h3 id="step-title">먼저 AI 계획을 만들어 주세요.</h3>
-              <p id="step-description">목표를 입력하고 전체 페이지를 AI에 보내면 맞춤 단계가 표시됩니다.</p>
+              <p id="step-description">목표를 입력하고 현재 페이지의 UI 요소를 AI에 보내면 맞춤 단계가 표시됩니다.</p>
             </div>
           </div>
 
@@ -131,7 +136,7 @@
             <h2 id="history-title">이전 대화</h2>
             <button class="text-button" id="clear-history-button" type="button" disabled>기록 삭제</button>
           </div>
-          <p class="field-note">최근 20건을 이 브라우저에 저장합니다. 화면 캡처는 저장하지 않습니다.</p>
+          <p class="field-note">최근 20건을 이 브라우저에 저장합니다. 페이지 DOM 스냅샷은 저장하지 않습니다.</p>
           <div class="conversation-history" id="conversation-history"></div>
         </section>
 
@@ -145,7 +150,6 @@
     </div>
     <script src="workflow.js"></script>
     <script src="conversation-history.js"></script>
-    <script src="page-capture.js"></script>
     <script src="screenshot-storage.js"></script>
     <script src="sidepanel.js"></script>
   </body>

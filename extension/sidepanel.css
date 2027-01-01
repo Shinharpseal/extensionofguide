@@ -52,15 +52,15 @@ button {
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 10px;
   color: var(--ink);
   text-decoration: none;
 }
 
 .brand img {
   display: block;
-  width: 26px;
-  height: 26px;
+  width: 40px;
+  height: 40px;
   object-fit: contain;
 }
 
@@ -275,6 +275,29 @@ textarea:focus {
   border-top: 1px solid #eceef1;
 }
 
+.ask-section {
+  margin: 0 0 18px;
+  padding: 12px 0;
+  border-top: 1px solid #eceef1;
+}
+
+.ask-section .field-label {
+  display: block;
+  margin: 10px 0 5px;
+  color: #596372;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ask-section #ai-answer {
+  background: #f8faff;
+  white-space: pre-wrap;
+}
+
+.ask-section .button {
+  margin-top: 8px;
+}
+
 .workflow-section .section-heading {
   margin-bottom: 9px;
 }
@@ -290,44 +313,6 @@ textarea:focus {
 .workflow-section .privacy-note {
   margin: 8px 0 0;
   font-size: 12px;
-}
-
-.capture-preview {
-  margin: 10px 0;
-  padding: 8px;
-  border: 1px solid #dfe6f2;
-  border-radius: 6px;
-  background: #f8faff;
-}
-
-.capture-preview span {
-  display: block;
-  color: #596372;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.capture-preview-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 6px;
-}
-
-.capture-preview-header .text-button {
-  flex: 0 0 auto;
-}
-
-.capture-preview img {
-  display: block;
-  width: 100%;
-  max-height: 220px;
-  object-fit: contain;
-  object-position: top;
-  border: 1px solid #dfe3e8;
-  border-radius: 4px;
-  background: #fff;
 }
 
 .workflow-button {

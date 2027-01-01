@@ -96,15 +96,6 @@ test("rejects values that exceed the field limit instead of truncating them", ()
   assert.throws(() => workflow.parsePlanResponse(response), /task 값은 500자 이하여야/);
 });
 
-test("builds a plan prompt with the user's goal", () => {
-  const prompt = workflow.buildPlanPrompt("알림 설정 변경");
-
-  assert.match(prompt, /알림 설정 변경/);
-  assert.match(prompt, /전체 스크린샷 기준 정규화 좌표/);
-  assert.match(prompt, /completion_condition/);
-  assert.match(prompt, /최대 3단계/);
-});
-
 test("accepts completion without future steps", () => {
   const plan = workflow.parsePlanResponse(
     '{"task":"설정 완료","completed":true,"status_message":"완료 확인","steps":[]}'
@@ -114,17 +105,59 @@ test("accepts completion without future steps", () => {
   assert.deepEqual(JSON.parse(JSON.stringify(plan.steps)), []);
 });
 
+test("parses plans that target an inspected DOM element ID", () => {
+  const response = JSON.stringify({
+    task: "설정 저장",
+    steps: [{
+      step: 1,
+      goal: "설정을 저장합니다",
+      expected_element: "저장 버튼",
+      completion_condition: "저장 완료 표시",
+      target_id: "nav-session-1"
+    }]
+  });
+  const plan = workflow.parsePlanResponse(response, 3, ["nav-session-1"]);
+
+  assert.equal(plan.steps[0].targetId, "nav-session-1");
+  assert.equal("target" in plan.steps[0], false);
+  assert.throws(
+    () => workflow.parsePlanResponse(response, 3, ["nav-session-2"]),
+    /현재 페이지 요소 목록에 없습니다/
+  );
+});
+
+test("builds a DOM-based plan prompt with the user's goal and current elements", () => {
+  const pageSnapshot = {
+    viewport: { width: 1280, height: 800, scrollX: 0, scrollY: 0 },
+    elements: [{ id: "nav-session-1", role: "button", text: "저장" }]
+  };
+  const prompt = workflow.buildPlanPrompt("알림 설정 변경", pageSnapshot);
+
+  assert.match(prompt, /알림 설정 변경/);
+  assert.match(prompt, /target_id/);
+  assert.match(prompt, /nav-session-1/);
+  assert.doesNotMatch(prompt, /스크린샷/);
+  assert.match(prompt, /completion_condition/);
+  assert.match(prompt, /최대 3단계/);
+});
+
 test("builds a progress prompt from the current plan and user question", () => {
+  const pageSnapshot = {
+    viewport: { width: 1280, height: 800, scrollX: 0, scrollY: 0 },
+    elements: [{ id: "nav-session-2", role: "button", text: "완료" }]
+  };
   const prompt = workflow.buildProgressPrompt(
     "알림 끄기",
     [{ step: 1, goal: "설정 열기" }],
     0,
-    "설정 메뉴가 안 보여요"
+    "설정 메뉴가 안 보여요",
+    pageSnapshot
   );
 
   assert.match(prompt, /알림 끄기/);
   assert.match(prompt, /설정 메뉴가 안 보여요/);
   assert.match(prompt, /최대 3단계/);
+  assert.match(prompt, /nav-session-2/);
 });
 
 test("maps page-relative targets into the visible viewport", () => {

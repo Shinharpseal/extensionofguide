@@ -12,8 +12,22 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     return true;
   }
 
+  if (message?.type === "navigator:ask-ai") {
+    askAI(message.provider, message.question)
+      .then((response) => sendResponse({ ok: true, response }))
+      .catch((error) => sendResponse({ ok: false, error: error.message }));
+    return true;
+  }
+
+  if (message?.type === "navigator:inspect-page") {
+    inspectPage(message.tabId)
+      .then((response) => sendResponse({ ok: true, response }))
+      .catch((error) => sendResponse({ ok: false, error: error.message }));
+    return true;
+  }
+
   if (message?.type === "navigator:generate-plan") {
-    generatePlan(message.provider, message.prompt, message.pageTabId, message.screenshot)
+    generatePlan(message.provider, message.prompt, message.pageTabId, message.pageSnapshot)
       .then((response) => sendResponse({ ok: true, response }))
       .catch((error) => sendResponse({ ok: false, error: error.message }));
     return true;
@@ -38,6 +52,45 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
 
   return true;
 });
+
+async function askAI(provider, question) {
+  const providerInfo = getProviderInfo(provider);
+  if (!providerInfo || typeof question !== "string" || !question.trim()) {
+    throw new Error("AI 선택 또는 질문이 올바르지 않습니다.");
+  }
+
+  const permitted = await chrome.permissions.contains({ origins: [providerInfo.origin] });
+  if (!permitted) throw new Error("선택한 AI 사이트 접근 권한이 없습니다.");
+
+  const [activeTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  if (!Number.isInteger(activeTab?.windowId)) {
+    throw new Error("AI 사이트 연결에 사용할 브라우저 창을 찾지 못했습니다.");
+  }
+
+  const aiTab = await getOrCreateProviderTab(providerInfo, activeTab);
+  if (typeof aiTab.id !== "number") throw new Error("AI 사이트 탭을 열지 못했습니다.");
+
+  try {
+    await waitForTabComplete(aiTab.id);
+    await chrome.scripting.executeScript({
+      target: { tabId: aiTab.id },
+      files: ["ai-bridge.js"]
+    });
+
+    const result = await chrome.tabs.sendMessage(aiTab.id, {
+      type: "navigator:ai-request",
+      provider,
+      prompt: question.trim()
+    });
+    if (!result?.ok || typeof result.response !== "string") {
+      throw new Error(result?.error || "AI 응답을 가져오지 못했습니다.");
+    }
+
+    return { response: result.response };
+  } catch (error) {
+    throw new Error(`AI 사이트 연동 실패: ${error.message}`);
+  }
+}
 
 async function checkProviderConnection(provider) {
   const providerInfo = getProviderInfo(provider);
@@ -95,15 +148,35 @@ async function checkProviderConnection(provider) {
   return { connected: false };
 }
 
-async function generatePlan(provider, prompt, expectedPageTabId, screenshot) {
+async function inspectPage(expectedPageTabId) {
+  const [pageTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  if (pageTab?.id !== expectedPageTabId) {
+    throw new Error("활성 웹페이지가 바뀌었습니다. 검사할 페이지를 연 뒤 다시 시도해 주세요.");
+  }
+  if (typeof pageTab?.id !== "number" || !Number.isInteger(pageTab.windowId)
+    || !pageTab.url || !/^https?:\/\//.test(pageTab.url)) {
+    throw new Error("이 페이지에서는 UI를 읽을 수 없습니다. 일반 웹페이지에서 다시 시도해 주세요.");
+  }
+
+  await chrome.scripting.executeScript({
+    target: { tabId: pageTab.id },
+    files: ["workflow.js", "content.js"]
+  });
+  const [inspection] = await chrome.scripting.executeScript({
+    target: { tabId: pageTab.id },
+    func: collectPageSnapshot
+  });
+  if (!isValidPageSnapshot(inspection?.result)) {
+    throw new Error("페이지에서 읽을 수 있는 UI 요소를 찾지 못했습니다.");
+  }
+  return { tabId: pageTab.id, pageSnapshot: inspection.result };
+}
+
+async function generatePlan(provider, prompt, expectedPageTabId, pageSnapshot) {
   const providerInfo = getProviderInfo(provider);
   if (!providerInfo || typeof prompt !== "string" || !prompt.trim()
-    || !Number.isInteger(expectedPageTabId)) {
+    || !Number.isInteger(expectedPageTabId) || !isValidPageSnapshot(pageSnapshot)) {
     throw new Error("AI 선택 또는 작업 요청문이 올바르지 않습니다.");
-  }
-  if (typeof screenshot !== "string" || !screenshot.startsWith("data:image/png;base64,")
-    || screenshot.length <= "data:image/png;base64,".length) {
-    throw new Error("캡처 이미지가 AI 연동에 전달되지 않았습니다. 다시 캡처해 주세요.");
   }
 
   const permitted = await chrome.permissions.contains({ origins: [providerInfo.origin] });
@@ -113,11 +186,11 @@ async function generatePlan(provider, prompt, expectedPageTabId, screenshot) {
 
   const [pageTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   if (pageTab?.id !== expectedPageTabId) {
-    throw new Error("활성 웹페이지가 바뀌었습니다. 캡처할 페이지를 연 뒤 다시 시도해 주세요.");
+    throw new Error("활성 웹페이지가 바뀌었습니다. UI를 읽을 페이지를 연 뒤 다시 시도해 주세요.");
   }
   if (typeof pageTab?.id !== "number" || !Number.isInteger(pageTab.windowId)
     || !pageTab.url || !/^https?:\/\//.test(pageTab.url)) {
-    throw new Error("화면을 캡처할 수 없습니다. 일반 웹페이지를 열고 다시 시작해 주세요.");
+    throw new Error("페이지 UI를 읽을 수 없습니다. 일반 웹페이지를 열고 다시 시작해 주세요.");
   }
 
   const aiTab = await getOrCreateProviderTab(providerInfo, pageTab);
@@ -135,8 +208,7 @@ async function generatePlan(provider, prompt, expectedPageTabId, screenshot) {
     const result = await chrome.tabs.sendMessage(aiTab.id, {
       type: "navigator:ai-request",
       provider,
-      prompt,
-      screenshot
+      prompt
     });
     if (!result?.ok || typeof result.response !== "string") {
       throw new Error(result?.error || "AI 응답을 가져오지 못했습니다.");
@@ -146,6 +218,119 @@ async function generatePlan(provider, prompt, expectedPageTabId, screenshot) {
   } catch (error) {
     throw new Error(`AI 사이트 연동 실패: ${error.message}`);
   }
+}
+
+function collectPageSnapshot() {
+  const targetAttribute = "data-ai-navigator-target-id";
+  const maxElements = 250;
+  const selectors = [
+    "button",
+    "a[href]",
+    'input:not([type="hidden"]):not([type="password"]):not([type="file"])',
+    "textarea",
+    "select",
+    '[role="button"], [role="link"], [role="menuitem"], [role="tab"], [role="checkbox"], [role="radio"], [role="switch"], [role="textbox"], [role="combobox"]',
+    '[contenteditable="true"]',
+    "h1, h2, h3, label",
+    "[aria-label]",
+    '[tabindex]:not([tabindex="-1"])'
+  ];
+  const elements = [];
+  const usedIds = new Set();
+  const prefix = Math.random().toString(36).slice(2, 10);
+  let nextId = 0;
+
+  for (const element of document.querySelectorAll(selectors.join(","))) {
+    if (elements.length >= maxElements) break;
+    const type = (element.getAttribute("type") || "").toLowerCase();
+    if (type === "password" || type === "hidden" || type === "file") continue;
+
+    const rect = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    if (!rect.width || !rect.height || style.display === "none"
+      || style.visibility === "hidden" || Number(style.opacity) === 0
+      || rect.right <= 0 || rect.bottom <= 0
+      || rect.left >= window.innerWidth || rect.top >= window.innerHeight) {
+      continue;
+    }
+
+    let id = element.getAttribute(targetAttribute);
+    if (!id || usedIds.has(id) || !/^nav-[a-z0-9-]+$/i.test(id)) {
+      id = `nav-${prefix}-${++nextId}`;
+      element.setAttribute(targetAttribute, id);
+    }
+    usedIds.add(id);
+
+    const tag = element.tagName.toLowerCase();
+    const role = element.getAttribute("role") || ({
+      a: "link",
+      button: "button",
+      h1: "heading",
+      h2: "heading",
+      h3: "heading",
+      input: type === "checkbox" || type === "radio" ? type : "textbox",
+      label: "label",
+      select: "combobox",
+      textarea: "textbox"
+    }[tag] || tag);
+    const label = [
+      element.getAttribute("aria-label"),
+      element.getAttribute("title"),
+      element.getAttribute("placeholder")
+    ].find((value) => value?.trim())?.trim().slice(0, 160) || "";
+    const text = ["input", "textarea", "select"].includes(tag)
+      || element.isContentEditable
+      ? ""
+      : (element.innerText || element.textContent || "").replace(/\s+/g, " ").trim().slice(0, 160);
+
+    elements.push({
+      id,
+      role,
+      label,
+      text,
+      rect: {
+        x: Math.round(rect.left * 10) / 10,
+        y: Math.round(rect.top * 10) / 10,
+        width: Math.round(rect.width * 10) / 10,
+        height: Math.round(rect.height * 10) / 10
+      }
+    });
+  }
+
+  return {
+    viewport: {
+      width: window.innerWidth,
+      height: window.innerHeight,
+      scrollX: window.scrollX,
+      scrollY: window.scrollY
+    },
+    elements
+  };
+}
+
+function isValidPageSnapshot(snapshot) {
+  if (!snapshot || typeof snapshot !== "object"
+    || !Number.isFinite(snapshot.viewport?.width) || snapshot.viewport.width <= 0
+    || !Number.isFinite(snapshot.viewport?.height) || snapshot.viewport.height <= 0
+    || !Number.isFinite(snapshot.viewport?.scrollX)
+    || !Number.isFinite(snapshot.viewport?.scrollY)
+    || !Array.isArray(snapshot.elements) || snapshot.elements.length === 0
+    || snapshot.elements.length > 250) {
+    return false;
+  }
+
+  const ids = snapshot.elements.map((element) => element?.id);
+  return Boolean(new Set(ids).size === ids.length
+    && snapshot.elements.every((element) => (
+      element && typeof element === "object"
+      && typeof element.id === "string" && /^nav-[a-z0-9-]+$/i.test(element.id) && element.id.length <= 160
+      && typeof element.role === "string" && element.role.length <= 50
+      && typeof element.label === "string" && element.label.length <= 160
+      && typeof element.text === "string" && element.text.length <= 160
+      && [element.rect?.x, element.rect?.y, element.rect?.width, element.rect?.height]
+        .every(Number.isFinite)
+      && element.rect.width > 0 && element.rect.height > 0
+    )));
 }
 
 async function getOrCreateProviderTab(providerInfo, pageTab) {
@@ -230,7 +415,7 @@ async function showOverlay(command, step, stepNumber, stepCount, requestedTabId,
   });
 
   const response = await chrome.tabs.sendMessage(tab.id, {
-    type: "navigator:overlay",
+    type: "navigator:overlay:v2",
     command,
     step,
     stepNumber,

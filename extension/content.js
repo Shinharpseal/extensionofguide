@@ -1,8 +1,12 @@
-if (window.__aiNavigatorContentVersion !== "0.4.0") {
+if (window.__aiNavigatorContentVersion !== "0.5.0") {
+  if (window.__aiNavigatorContentListener) {
+    chrome.runtime.onMessage.removeListener(window.__aiNavigatorContentListener);
+  }
   document.querySelectorAll("[data-ai-navigator-overlay]").forEach((overlay) => overlay.remove());
-  window.__aiNavigatorContentVersion = "0.4.0";
+  window.__aiNavigatorContentVersion = "0.5.0";
 
   const host = document.createElement("div");
+  const targetIdAttribute = "data-ai-navigator-target-id";
   host.setAttribute("data-ai-navigator-overlay", "");
   const shadow = host.attachShadow({ mode: "closed" });
 
@@ -130,6 +134,7 @@ if (window.__aiNavigatorContentVersion !== "0.4.0") {
   const description = shadow.querySelector(".guide-description");
   const stepIndicator = shadow.querySelector(".step");
   let activeStep;
+  let activeTargetElement;
   let activeCoordinateSpace = "viewport";
   let cardPosition;
   let dragOrigin;
@@ -137,12 +142,35 @@ if (window.__aiNavigatorContentVersion !== "0.4.0") {
   function positionOverlay() {
     if (!activeStep) return;
 
-    const target = getViewportTarget(activeStep.target);
-    const width = Math.max(100, Math.min(window.innerWidth - 24, window.innerWidth * target.width));
-    const height = Math.max(64, Math.min(window.innerHeight - 24, window.innerHeight * target.height));
-    const left = Math.max(12, Math.min(window.innerWidth - width - 12, window.innerWidth * target.left));
-    const top = Math.max(12, Math.min(window.innerHeight - height - 12, window.innerHeight * target.top));
+    let left;
+    let top;
+    let width;
+    let height;
+    if (activeStep.targetId) {
+      if (!activeTargetElement?.isConnected) {
+        spotlight.hidden = true;
+        return false;
+      }
+      const rect = activeTargetElement.getBoundingClientRect();
+      const right = Math.min(window.innerWidth, rect.right);
+      const bottom = Math.min(window.innerHeight, rect.bottom);
+      left = Math.max(0, rect.left);
+      top = Math.max(0, rect.top);
+      width = right - left;
+      height = bottom - top;
+      if (width <= 0 || height <= 0) {
+        spotlight.hidden = true;
+        return false;
+      }
+    } else {
+      const target = getViewportTarget(activeStep.target);
+      width = Math.max(100, Math.min(window.innerWidth - 24, window.innerWidth * target.width));
+      height = Math.max(64, Math.min(window.innerHeight - 24, window.innerHeight * target.height));
+      left = Math.max(12, Math.min(window.innerWidth - width - 12, window.innerWidth * target.left));
+      top = Math.max(12, Math.min(window.innerHeight - height - 12, window.innerHeight * target.top));
+    }
 
+    spotlight.hidden = false;
     spotlight.style.left = `${left}px`;
     spotlight.style.top = `${top}px`;
     spotlight.style.width = `${width}px`;
@@ -162,6 +190,7 @@ if (window.__aiNavigatorContentVersion !== "0.4.0") {
     };
     card.style.left = `${cardPosition.left}px`;
     card.style.top = `${cardPosition.top}px`;
+    return true;
   }
 
   function getPageHeight() {
@@ -180,11 +209,12 @@ if (window.__aiNavigatorContentVersion !== "0.4.0") {
     );
   }
 
-  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-    if (message?.type !== "navigator:overlay") return false;
+  const contentListener = (message, _sender, sendResponse) => {
+    if (message?.type !== "navigator:overlay:v2") return false;
 
     if (message.command === "remove") {
       activeStep = undefined;
+      activeTargetElement = undefined;
       activeCoordinateSpace = "viewport";
       cardPosition = undefined;
       spotlight.hidden = true;
@@ -193,13 +223,25 @@ if (window.__aiNavigatorContentVersion !== "0.4.0") {
       return false;
     }
 
-    if (!message.step?.target) {
+    if (!message.step?.target && !message.step?.targetId) {
       sendResponse({ ok: false, error: "표시할 테스트 단계 데이터가 없습니다." });
       return false;
     }
 
     activeStep = message.step;
     activeCoordinateSpace = message.coordinateSpace === "page" ? "page" : "viewport";
+    activeTargetElement = activeStep.targetId
+      ? [...document.querySelectorAll(`[${targetIdAttribute}]`)]
+        .find((element) => element.getAttribute(targetIdAttribute) === activeStep.targetId)
+      : undefined;
+    if (activeStep.targetId && !activeTargetElement) {
+      activeStep = undefined;
+      sendResponse({
+        ok: false,
+        error: "대상 UI 요소를 찾지 못했습니다. 페이지가 바뀌었으면 새 계획을 만들어 주세요."
+      });
+      return false;
+    }
     title.textContent = message.step.goal ?? message.step.title ?? "";
     description.textContent = [
       message.step.expected_element ? `찾을 요소: ${message.step.expected_element}` : "",
@@ -218,13 +260,26 @@ if (window.__aiNavigatorContentVersion !== "0.4.0") {
     }
     spotlight.hidden = false;
     card.hidden = false;
-    positionOverlay();
+    if (activeStep.targetId) {
+      const rect = activeTargetElement.getBoundingClientRect();
+      if (rect.bottom <= 0 || rect.top >= window.innerHeight
+        || rect.right <= 0 || rect.left >= window.innerWidth) {
+        activeTargetElement.scrollIntoView({ block: "center", inline: "center" });
+      }
+    }
+    if (!positionOverlay()) {
+      sendResponse({ ok: false, error: "대상 UI 요소가 현재 페이지 화면에 표시되지 않습니다." });
+      return false;
+    }
     sendResponse({ ok: true });
     return false;
-  });
+  };
+  window.__aiNavigatorContentListener = contentListener;
+  chrome.runtime.onMessage.addListener(contentListener);
 
   shadow.querySelector(".close").addEventListener("click", () => {
     activeStep = undefined;
+    activeTargetElement = undefined;
     spotlight.hidden = true;
     card.hidden = true;
   });

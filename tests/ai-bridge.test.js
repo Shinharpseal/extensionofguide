@@ -210,21 +210,37 @@ for (const [provider, composerType] of [
   ["chatgpt", "contenteditable"],
   ["chatgpt", "textarea"]
 ]) {
-  test(`sends the prompt and screenshot through ${provider} (${composerType}) and returns its response`, async () => {
+  test(`sends a plain prompt through ${provider} (${composerType}) and returns its response`, async () => {
     const bridge = createBridgeContext(provider, composerType);
     const prompt = "화면을 확인하고 다음 단계를 안내해 주세요.";
     const result = await new Promise((resolve) => {
       assert.equal(bridge.listeners[0]({
         type: "navigator:ai-request",
         provider,
-        prompt,
-        screenshot: "data:image/png;base64,aGVsbG8="
+        prompt
       }, {}, resolve), true);
     });
 
     assert.equal(result.ok, true);
     assert.equal(result.response, '{"task":"테스트","completed":false,"steps":[{"step":1}]}');
     assert.equal(bridge.getSubmittedPrompt(), prompt);
-    assert.equal(bridge.getAttachmentAdded(), true);
+    assert.equal(bridge.getAttachmentAdded(), false);
   });
 }
+
+test("sends a plain question without attaching a screenshot", async () => {
+  const bridge = createBridgeContext("chatgpt");
+  const question = "ChatGPT 탭을 백그라운드에 두고 답변해 주세요.";
+  const result = await new Promise((resolve) => {
+    assert.equal(bridge.listeners[0]({
+      type: "navigator:ai-request",
+      provider: "chatgpt",
+      prompt: question
+    }, {}, resolve), true);
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.response, '{"task":"테스트","completed":false,"steps":[{"step":1}]}');
+  assert.equal(bridge.getSubmittedPrompt(), question);
+  assert.equal(bridge.getAttachmentAdded(), false);
+});
