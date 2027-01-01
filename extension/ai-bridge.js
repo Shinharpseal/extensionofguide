@@ -1,8 +1,8 @@
-if (window.__aiNavigatorBridgeVersion !== "0.4.0") {
+if (window.__aiNavigatorBridgeVersion !== "0.5.0") {
   if (window.__aiNavigatorBridgeListener) {
     chrome.runtime.onMessage.removeListener(window.__aiNavigatorBridgeListener);
   }
-  window.__aiNavigatorBridgeVersion = "0.4.0";
+  window.__aiNavigatorBridgeVersion = "0.5.0";
 
   const bridgeListener = (message, _sender, sendResponse) => {
     if (message?.type !== "navigator:ai-request") return false;
@@ -31,9 +31,10 @@ if (window.__aiNavigatorBridgeVersion !== "0.4.0") {
     const previousResponse = previousResponses.at(-1)?.innerText.trim() ?? "";
     setComposerText(composer, prompt);
     const sendButton = await waitForSendButton(composer);
+    const responsePromise = waitForResponse(responseCount, previousResponse);
     sendButton.click();
 
-    return waitForResponse(responseCount, previousResponse);
+    return responsePromise;
   }
 
   function isExpectedProvider(provider) {
@@ -161,35 +162,84 @@ if (window.__aiNavigatorBridgeVersion !== "0.4.0") {
   }
 
   async function waitForResponse(previousCount, previousResponse) {
-    const deadline = Date.now() + 180000;
+    const stableMs = 2500;
+    const timeoutMs = 180000;
     let previousText = "";
-    let stableSince = 0;
+    let stableSince = null;
+    let finished = false;
 
-    while (Date.now() < deadline) {
-      const responses = findResponses();
-      const latest = responses.at(-1)?.innerText.trim() ?? "";
-      const generating = queryAllDeep(
-        '[data-testid="stop-button"], button[aria-label*="Stop generating" i], button[aria-label*="Stop response" i], button[aria-label="Stop" i], button[aria-label*="응답 중지"]'
-      ).some(isVisible);
-      const newResponse = responses.length > previousCount || (latest && latest !== previousResponse);
+    return new Promise((resolve, reject) => {
+      const observer = new MutationObserver(check);
+      observer.observe(document.body, {
+        subtree: true,
+        childList: true,
+        characterData: true
+      });
 
-      if (newResponse && latest && !generating) {
-        if (latest === previousText) {
-          if (!stableSince) stableSince = Date.now();
-          if (Date.now() - stableSince >= 2000) return latest;
-        } else {
-          previousText = latest;
-          stableSince = 0;
-        }
-      } else {
-        previousText = "";
-        stableSince = 0;
+      const interval = setInterval(check, 300);
+      const timeout = setTimeout(() => {
+        finish(new Error("AI 응답 대기 시간이 초과되었습니다. AI 탭에서 응답 상태를 확인해 주세요."));
+      }, timeoutMs);
+
+      function finish(error, response) {
+        if (finished) return;
+        finished = true;
+        observer.disconnect();
+        clearInterval(interval);
+        clearTimeout(timeout);
+
+        if (error) reject(error);
+        else resolve(response);
       }
 
-      await wait(1000);
-    }
+      function check() {
+        if (finished) return;
 
-    throw new Error("AI 응답 대기 시간이 초과되었습니다. AI 탭에서 응답 상태를 확인해 주세요.");
+        const responses = findResponses();
+        const latest = responses.at(-1)?.innerText.trim() ?? "";
+        const newResponse = responses.length > previousCount
+          || (latest && latest !== previousResponse);
+
+        if (!newResponse || !latest) {
+          previousText = latest;
+          stableSince = null;
+          return;
+        }
+
+        if (latest !== previousText) {
+          previousText = latest;
+          stableSince = null;
+        }
+
+        if (isGenerating()) {
+          stableSince = null;
+          return;
+        }
+
+        if (stableSince === null) {
+          stableSince = Date.now();
+          return;
+        }
+
+        if (Date.now() - stableSince >= stableMs) finish(null, latest);
+      }
+
+      check();
+    });
+  }
+
+  function isGenerating() {
+    const stopButton = queryAllDeep('button[data-testid="stop-button"]')
+      .some(isVisible);
+    if (stopButton) return true;
+
+    return queryAllDeep("button[aria-label], button[title]").some((button) => {
+      if (!isVisible(button)) return false;
+      const label = `${button.getAttribute("aria-label") || ""} ${
+        button.getAttribute("title") || ""
+      }`.toLowerCase();
+      return /stop generating|stop streaming|stop response|^stop$|응답 중지|생성 중지/.test(label);
+    });
   }
 
   function isVisible(element) {

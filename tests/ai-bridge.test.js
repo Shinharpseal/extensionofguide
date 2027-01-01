@@ -8,12 +8,20 @@ const source = fs.readFileSync(
   "utf8"
 );
 
-function createBridgeContext(provider, composerType = "contenteditable") {
+function createBridgeContext(provider, composerType = "contenteditable", options = {}) {
   const listeners = [];
-  let now = 0;
+  let now = 1;
   let submittedPrompt = "";
   let attachmentAdded = false;
   let responseText = "";
+  let generating = false;
+  let observerStarted = false;
+  let observerStartedBeforeSend = false;
+  let observerDisconnected = false;
+  let nextTimerId = 0;
+  const intervals = new Map();
+  const timeouts = new Map();
+  const fullResponse = '{"task":"테스트","completed":false,"steps":[{"step":1}]}';
 
   class FakeHTMLElement {
     constructor() {
@@ -72,6 +80,16 @@ function createBridgeContext(provider, composerType = "contenteditable") {
     }
   }
 
+  class FakeMutationObserver {
+    observe() {
+      observerStarted = true;
+    }
+
+    disconnect() {
+      observerDisconnected = true;
+    }
+  }
+
   class FakeDataTransfer {
     constructor() {
       const files = [];
@@ -90,6 +108,8 @@ function createBridgeContext(provider, composerType = "contenteditable") {
   const form = new FakeHTMLElement();
   const sendButton = new FakeHTMLElement();
   sendButton.attributes["data-testid"] = "send-button";
+  const stopButton = new FakeHTMLElement();
+  stopButton.attributes["data-testid"] = "stop-button";
   composer.parentElement = form;
   fileInput.parentElement = form;
   sendButton.parentElement = form;
@@ -105,10 +125,12 @@ function createBridgeContext(provider, composerType = "contenteditable") {
     return true;
   };
   sendButton.click = () => {
+    observerStartedBeforeSend = observerStarted;
     submittedPrompt = composer instanceof FakeTextArea ? composer.value : composer.innerText;
     if (composer instanceof FakeTextArea) composer.value = "";
     else composer.innerText = "";
-    responseText = '{"task":"테스트","completed":false,"steps":[{"step":1}]}';
+    responseText = options.streamed ? "답변 생성 중" : fullResponse;
+    generating = Boolean(options.streamed);
   };
 
   const shadowRoot = {
@@ -122,6 +144,7 @@ function createBridgeContext(provider, composerType = "contenteditable") {
       }
       if (selector === '[data-testid*="attachment"]' && attachmentAdded) return [attachment];
       if (selector === 'input[type="file"]') return [fileInput];
+      if (selector === 'button[data-testid="stop-button"]' && generating) return [stopButton];
       return [];
     }
   };
@@ -144,8 +167,13 @@ function createBridgeContext(provider, composerType = "contenteditable") {
       if (selector === '[data-testid*="attachment"]' && provider === "chatgpt" && attachmentAdded) {
         return [attachment];
       }
+      if (selector === 'button[data-testid="stop-button"]' && generating) return [stopButton];
+      if (selector === "button[aria-label], button[title]") {
+        return generating ? [stopButton] : [];
+      }
       return [];
     },
+    body: new FakeHTMLElement(),
     createTextNode(text) {
       return { textContent: text };
     },
@@ -167,10 +195,23 @@ function createBridgeContext(provider, composerType = "contenteditable") {
       return now;
     }
   }
+  function runTimeouts() {
+    for (const [id, timeout] of timeouts) {
+      if (timeout.due <= now) {
+        timeouts.delete(id);
+        queueMicrotask(timeout.callback);
+      }
+    }
+  }
   const context = {
     atob,
     chrome: { runtime },
-    clearTimeout() {},
+    clearInterval(id) {
+      intervals.delete(id);
+    },
+    clearTimeout(id) {
+      timeouts.delete(id);
+    },
     DataTransfer: FakeDataTransfer,
     Date: FakeDate,
     document,
@@ -189,10 +230,32 @@ function createBridgeContext(provider, composerType = "contenteditable") {
     InputEvent: FakeEvent,
     location: { hostname: provider === "gemini" ? "gemini.google.com" : "chatgpt.com" },
     setTimeout(callback, milliseconds) {
-      now += milliseconds;
-      queueMicrotask(callback);
-      return 1;
+      const id = ++nextTimerId;
+      timeouts.set(id, { callback, due: now + milliseconds });
+      return id;
     },
+    setInterval(callback, milliseconds) {
+      const id = ++nextTimerId;
+      intervals.set(id, true);
+      const tick = () => {
+        if (!intervals.has(id)) return;
+        now += milliseconds;
+        options.onTick?.(now, {
+          setGenerating(value) {
+            generating = value;
+          },
+          setResponseText(value) {
+            responseText = value;
+          }
+        });
+        runTimeouts();
+        callback();
+        if (intervals.has(id)) queueMicrotask(tick);
+      };
+      queueMicrotask(tick);
+      return id;
+    },
+    MutationObserver: FakeMutationObserver,
     Uint8Array,
     window: {}
   };
@@ -201,7 +264,10 @@ function createBridgeContext(provider, composerType = "contenteditable") {
   return {
     listeners,
     getSubmittedPrompt: () => submittedPrompt,
-    getAttachmentAdded: () => attachmentAdded
+    getAttachmentAdded: () => attachmentAdded,
+    getElapsed: () => now - 1,
+    getObserverStartedBeforeSend: () => observerStartedBeforeSend,
+    getObserverDisconnected: () => observerDisconnected
   };
 }
 
@@ -243,4 +309,29 @@ test("sends a plain question without attaching a screenshot", async () => {
   assert.equal(result.response, '{"task":"테스트","completed":false,"steps":[{"step":1}]}');
   assert.equal(bridge.getSubmittedPrompt(), question);
   assert.equal(bridge.getAttachmentAdded(), false);
+});
+
+test("waits for generation to stop and the complete response to remain stable", async () => {
+  const bridge = createBridgeContext("chatgpt", "contenteditable", {
+    streamed: true,
+    onTick(now, controls) {
+      if (now >= 1201) {
+        controls.setResponseText('{"task":"완료된 답변"}');
+        controls.setGenerating(false);
+      }
+    }
+  });
+  const result = await new Promise((resolve) => {
+    bridge.listeners[0]({
+      type: "navigator:ai-request",
+      provider: "chatgpt",
+      prompt: "답변을 끝까지 기다려 주세요."
+    }, {}, resolve);
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.response, '{"task":"완료된 답변"}');
+  assert.ok(bridge.getElapsed() >= 1200 + 2500);
+  assert.equal(bridge.getObserverStartedBeforeSend(), true);
+  assert.equal(bridge.getObserverDisconnected(), true);
 });
