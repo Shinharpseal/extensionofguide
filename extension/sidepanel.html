@@ -14,7 +14,7 @@
           <span class="brand-name">AI Navigator</span>
           <span class="version">v0.3</span>
         </a>
-        <button class="icon-button" id="reset-button" type="button" aria-label="초기화" title="초기화">
+        <button class="icon-button" id="reset-button" type="button" aria-label="전체 초기화" title="전체 초기화">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.64-6.36L3 8m0-5v5h5"/><path d="M12 7v5l3 2"/></svg>
         </button>
       </header>
@@ -72,7 +72,7 @@
           <button class="button button-secondary workflow-button" id="build-plan-prompt-button" type="button" disabled>
             현재 UI 요소로 AI에게 계획 요청
           </button>
-          <p class="field-note privacy-note">요청 시 사이드 패널이 열린 상태의 현재 화면에서 보이는 UI 요소(최대 250개)의 역할·레이블·짧은 텍스트·위치를 선택한 AI 사이트로 전송합니다. 입력값은 읽지 않지만 페이지에 보이는 텍스트에 민감한 정보가 있을 수 있습니다. 대상 요소를 찾지 못하면 새 계획을 요청하세요.</p>
+          <p class="field-note privacy-note">계획/진행 분석 전 전송 항목을 안내하고 동의를 받습니다. 동의하면 현재 화면의 UI 요소(최대 250개)의 역할·접근성 이름/placeholder·표시 텍스트·위치를 선택한 AI로 전송합니다. 입력값과 비밀번호·결제 관련 폼은 제외하지만, 페이지에 보이는 문구에 민감한 정보가 있을 수 있습니다.</p>
           <label class="field-label" for="plan-prompt">요청문</label>
           <textarea id="plan-prompt" rows="7" readonly hidden></textarea>
           <button class="text-button copy-button" id="copy-plan-prompt-button" type="button" hidden>요청문 복사</button>

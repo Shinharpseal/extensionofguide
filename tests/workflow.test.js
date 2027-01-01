@@ -116,13 +116,47 @@ test("parses plans that target an inspected DOM element ID", () => {
       target_id: "nav-session-1"
     }]
   });
-  const plan = workflow.parsePlanResponse(response, 3, ["nav-session-1"]);
+  const plan = workflow.parsePlanResponse(response, 3, ["nav-session-1"], true);
 
   assert.equal(plan.steps[0].targetId, "nav-session-1");
   assert.equal("target" in plan.steps[0], false);
   assert.throws(
-    () => workflow.parsePlanResponse(response, 3, ["nav-session-2"]),
+    () => workflow.parsePlanResponse(response, 3, ["nav-session-2"], true),
     /현재 페이지 요소 목록에 없습니다/
+  );
+});
+
+test("requires a DOM element ID and rejects AI-provided target coordinates", () => {
+  const response = JSON.stringify({
+    task: "설정 저장",
+    steps: [{
+      step: 1,
+      goal: "설정을 저장합니다",
+      expected_element: "저장 버튼",
+      completion_condition: "저장 완료 표시",
+      target: { left: 0.1, top: 0.2, width: 0.3, height: 0.1 }
+    }]
+  });
+
+  assert.throws(
+    () => workflow.parsePlanResponse(response, 3, ["nav-session-1"], true),
+    /target_id가 필요합니다. 좌표로 대체할 수 없습니다/
+  );
+
+  const responseWithIdAndCoordinates = JSON.stringify({
+    task: "설정 저장",
+    steps: [{
+      step: 1,
+      goal: "설정을 저장합니다",
+      expected_element: "저장 버튼",
+      completion_condition: "저장 완료 표시",
+      target_id: "nav-session-1",
+      target: { left: 0.1, top: 0.2, width: 0.3, height: 0.1 }
+    }]
+  });
+  assert.throws(
+    () => workflow.parsePlanResponse(responseWithIdAndCoordinates, 3, ["nav-session-1"], true),
+    /허용되지 않은 좌표 또는 필드/
   );
 });
 

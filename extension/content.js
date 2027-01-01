@@ -1,9 +1,9 @@
-if (window.__aiNavigatorContentVersion !== "0.5.0") {
+if (window.__aiNavigatorContentVersion !== "0.6.0") {
   if (window.__aiNavigatorContentListener) {
     chrome.runtime.onMessage.removeListener(window.__aiNavigatorContentListener);
   }
   document.querySelectorAll("[data-ai-navigator-overlay]").forEach((overlay) => overlay.remove());
-  window.__aiNavigatorContentVersion = "0.5.0";
+  window.__aiNavigatorContentVersion = "0.6.0";
 
   const host = document.createElement("div");
   const targetIdAttribute = "data-ai-navigator-target-id";
@@ -149,6 +149,7 @@ if (window.__aiNavigatorContentVersion !== "0.5.0") {
     if (activeStep.targetId) {
       if (!activeTargetElement?.isConnected) {
         spotlight.hidden = true;
+        card.hidden = true;
         return false;
       }
       const rect = activeTargetElement.getBoundingClientRect();
@@ -236,6 +237,8 @@ if (window.__aiNavigatorContentVersion !== "0.5.0") {
       : undefined;
     if (activeStep.targetId && !activeTargetElement) {
       activeStep = undefined;
+      spotlight.hidden = true;
+      card.hidden = true;
       sendResponse({
         ok: false,
         error: "대상 UI 요소를 찾지 못했습니다. 페이지가 바뀌었으면 새 계획을 만들어 주세요."

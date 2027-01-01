@@ -8,12 +8,14 @@ const source = fs.readFileSync(
   "utf8"
 );
 
-function createBridgeContext(provider, composerType = "contenteditable") {
+function createBridgeContext(provider, composerType = "contenteditable", options = {}) {
   const listeners = [];
   let now = 0;
   let submittedPrompt = "";
   let attachmentAdded = false;
   let responseText = "";
+  let generating = false;
+  const waitDelays = [];
 
   class FakeHTMLElement {
     constructor() {
@@ -85,6 +87,8 @@ function createBridgeContext(provider, composerType = "contenteditable") {
   const attachment = new FakeHTMLElement();
   attachment.attributes["data-testid"] = "attachment-preview";
   const assistant = new FakeHTMLElement();
+  const stopButton = new FakeHTMLElement();
+  stopButton.attributes["aria-label"] = "Stop generating";
   const fileInput = new FakeHTMLElement();
   fileInput.accept = "image/png";
   const form = new FakeHTMLElement();
@@ -109,6 +113,7 @@ function createBridgeContext(provider, composerType = "contenteditable") {
     if (composer instanceof FakeTextArea) composer.value = "";
     else composer.innerText = "";
     responseText = '{"task":"테스트","completed":false,"steps":[{"step":1}]}';
+    generating = Boolean(options.generatingWaits);
   };
 
   const shadowRoot = {
@@ -144,6 +149,8 @@ function createBridgeContext(provider, composerType = "contenteditable") {
       if (selector === '[data-testid*="attachment"]' && provider === "chatgpt" && attachmentAdded) {
         return [attachment];
       }
+      if (selector === 'button[data-testid="stop-button"], button[aria-label], button[title]'
+        && generating) return [stopButton];
       return [];
     },
     createTextNode(text) {
@@ -189,7 +196,11 @@ function createBridgeContext(provider, composerType = "contenteditable") {
     InputEvent: FakeEvent,
     location: { hostname: provider === "gemini" ? "gemini.google.com" : "chatgpt.com" },
     setTimeout(callback, milliseconds) {
+      waitDelays.push(milliseconds);
       now += milliseconds;
+      if (options.generatingWaits && waitDelays.length >= options.generatingWaits) {
+        generating = false;
+      }
       queueMicrotask(callback);
       return 1;
     },
@@ -201,7 +212,8 @@ function createBridgeContext(provider, composerType = "contenteditable") {
   return {
     listeners,
     getSubmittedPrompt: () => submittedPrompt,
-    getAttachmentAdded: () => attachmentAdded
+    getAttachmentAdded: () => attachmentAdded,
+    getWaitDelays: () => waitDelays
   };
 }
 
@@ -243,4 +255,20 @@ test("sends a plain question without attaching a screenshot", async () => {
   assert.equal(result.response, '{"task":"테스트","completed":false,"steps":[{"step":1}]}');
   assert.equal(bridge.getSubmittedPrompt(), question);
   assert.equal(bridge.getAttachmentAdded(), false);
+  assert.ok(bridge.getWaitDelays().length >= 9);
+  assert.ok(bridge.getWaitDelays().every((delay) => delay === 300));
+});
+
+test("waits for generation to stop before starting the response stability window", async () => {
+  const bridge = createBridgeContext("chatgpt", "contenteditable", { generatingWaits: 3 });
+  const result = await new Promise((resolve) => {
+    bridge.listeners[0]({
+      type: "navigator:ai-request",
+      provider: "chatgpt",
+      prompt: "응답 생성 완료를 기다려 주세요."
+    }, {}, resolve);
+  });
+
+  assert.equal(result.ok, true);
+  assert.ok(bridge.getWaitDelays().length >= 12);
 });

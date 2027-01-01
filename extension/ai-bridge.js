@@ -163,33 +163,42 @@ if (window.__aiNavigatorBridgeVersion !== "0.4.0") {
   async function waitForResponse(previousCount, previousResponse) {
     const deadline = Date.now() + 180000;
     let previousText = "";
-    let stableSince = 0;
+    let stableSince = null;
+    const stableMs = 2500;
 
     while (Date.now() < deadline) {
       const responses = findResponses();
       const latest = responses.at(-1)?.innerText.trim() ?? "";
-      const generating = queryAllDeep(
-        '[data-testid="stop-button"], button[aria-label*="Stop generating" i], button[aria-label*="Stop response" i], button[aria-label="Stop" i], button[aria-label*="응답 중지"]'
-      ).some(isVisible);
+      const generating = isGenerating();
       const newResponse = responses.length > previousCount || (latest && latest !== previousResponse);
 
-      if (newResponse && latest && !generating) {
-        if (latest === previousText) {
-          if (!stableSince) stableSince = Date.now();
-          if (Date.now() - stableSince >= 2000) return latest;
-        } else {
-          previousText = latest;
-          stableSince = 0;
-        }
+      if (!newResponse || !latest || generating) {
+        previousText = latest;
+        stableSince = null;
+      } else if (latest !== previousText) {
+        previousText = latest;
+        stableSince = Date.now();
       } else {
-        previousText = "";
-        stableSince = 0;
+        stableSince ??= Date.now();
+        if (Date.now() - stableSince >= stableMs) return latest;
       }
 
-      await wait(1000);
+      await wait(300);
     }
 
     throw new Error("AI 응답 대기 시간이 초과되었습니다. AI 탭에서 응답 상태를 확인해 주세요.");
+  }
+
+  function isGenerating() {
+    return queryAllDeep('button[data-testid="stop-button"], button[aria-label], button[title]')
+      .filter(isVisible)
+      .some((button) => {
+        const label = `${button.getAttribute("aria-label") || ""} ${
+          button.getAttribute("title") || ""
+        }`.toLowerCase();
+        return /stop generating|stop response|stop streaming|응답 중지|생성 중지/.test(label)
+          || button.getAttribute("data-testid") === "stop-button";
+      });
   }
 
   function isVisible(element) {
