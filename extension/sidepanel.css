@@ -555,6 +555,13 @@ textarea:focus {
   white-space: pre-line;
 }
 
+.plan-preview li a {
+  display: inline-block;
+  margin-top: 5px;
+  color: var(--blue);
+  overflow-wrap: anywhere;
+}
+
 .progress-check {
   margin-top: 12px;
   padding-top: 10px;

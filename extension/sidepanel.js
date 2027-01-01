@@ -933,6 +933,14 @@ function renderOverview(plan) {
     const detail = document.createElement("span");
     detail.textContent = `필요한 화면 또는 결과: ${step.expected_element}\n완료 조건: ${step.completion_condition}`;
     item.append(goal, detail);
+    if (step.url) {
+      const link = document.createElement("a");
+      link.href = step.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = step.url;
+      item.append(link);
+    }
     elements.overviewSteps.append(item);
   }
 }
@@ -952,6 +960,14 @@ function renderPlan(plan) {
     const detail = document.createElement("span");
     detail.textContent = `찾을 요소: ${step.expected_element}\n완료 조건: ${step.completion_condition}`;
     item.append(goal, detail);
+    if (step.url) {
+      const link = document.createElement("a");
+      link.href = step.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = step.url;
+      item.append(link);
+    }
     elements.planSteps.append(item);
   }
 }

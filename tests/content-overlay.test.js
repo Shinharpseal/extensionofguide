@@ -26,6 +26,7 @@ test("highlights an element ID using its live viewport rectangle", () => {
   const card = createElement({ width: 280, height: 190 });
   const title = createElement();
   const description = createElement();
+  const stepUrl = createElement();
   const step = createElement();
   const closeButton = createElement();
   const guideTop = createElement();
@@ -37,6 +38,7 @@ test("highlights an element ID using its live viewport rectangle", () => {
         ".guide-card": card,
         ".guide-title": title,
         ".guide-description": description,
+        ".step-url": stepUrl,
         ".step": step,
         ".close": closeButton,
         ".guide-top": guideTop
@@ -83,7 +85,8 @@ test("highlights an element ID using its live viewport rectangle", () => {
       targetId: "nav-session-1",
       goal: "저장 버튼 누르기",
       expected_element: "저장 버튼",
-      completion_condition: "완료 표시"
+      completion_condition: "완료 표시",
+      url: "https://example.com/settings"
     },
     stepNumber: 1,
     stepCount: 1,
@@ -92,6 +95,9 @@ test("highlights an element ID using its live viewport rectangle", () => {
 
   assert.equal(handled, false);
   assert.equal(response.ok, true);
+  assert.equal(stepUrl.href, "https://example.com/settings");
+  assert.equal(stepUrl.textContent, "https://example.com/settings");
+  assert.equal(stepUrl.hidden, false);
   assert.equal(spotlight.style.left, "320px");
   assert.equal(spotlight.style.top, "130px");
   assert.equal(spotlight.style.width, "100px");
@@ -106,11 +112,71 @@ test("highlights an element ID using its live viewport rectangle", () => {
   assert.equal(spotlight.style.height, "50px");
 });
 
+test("shows a navigation guide and URL without highlighting a missing target", () => {
+  const listeners = [];
+  const spotlight = createElement();
+  const card = createElement({ width: 280, height: 190 });
+  const stepUrl = createElement();
+  const shadow = {
+    innerHTML: "",
+    querySelector(selector) {
+      return ({
+        ".spotlight": spotlight,
+        ".guide-card": card,
+        ".guide-title": createElement(),
+        ".guide-description": createElement(),
+        ".step-url": stepUrl,
+        ".step": createElement(),
+        ".close": createElement(),
+        ".guide-top": createElement()
+      })[selector];
+    }
+  };
+  const host = { setAttribute() {}, attachShadow: () => shadow };
+  const document = {
+    querySelectorAll: () => [],
+    createElement: () => host,
+    documentElement: { append() {} }
+  };
+  const chrome = {
+    runtime: {
+      onMessage: {
+        addListener(listener) { listeners.push(listener); },
+        removeListener() {}
+      }
+    }
+  };
+  const window = { innerWidth: 1000, innerHeight: 700, addEventListener() {} };
+  vm.runInNewContext(source, { chrome, document, window, Math, Number });
+
+  const response = {};
+  listeners[0]({
+    type: "navigator:overlay:v2",
+    command: "show",
+    step: {
+      goal: "EBSi 사이트를 엽니다",
+      expected_element: "EBSi 시작 주소",
+      completion_condition: "EBSi가 열림",
+      url: "https://www.ebsi.co.kr/"
+    },
+    stepNumber: 1,
+    stepCount: 1,
+    coordinateSpace: "element"
+  }, {}, (value) => Object.assign(response, value));
+
+  assert.equal(response.ok, true);
+  assert.equal(card.hidden, false);
+  assert.equal(spotlight.hidden, true);
+  assert.equal(stepUrl.href, "https://www.ebsi.co.kr/");
+  assert.equal(stepUrl.hidden, false);
+});
+
 function createElement(rect = { width: 0, height: 0 }) {
   return {
     hidden: true,
     style: {},
     textContent: "",
+    href: "",
     addEventListener() {},
     getBoundingClientRect: () => rect
   };

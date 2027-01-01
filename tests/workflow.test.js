@@ -4,7 +4,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const source = fs.readFileSync(new URL("../extension/workflow.js", `file://${__filename}`), "utf8");
-const context = { globalThis: {} };
+const context = { globalThis: {}, URL };
 vm.runInNewContext(source, context);
 const workflow = context.globalThis.AINavigatorWorkflow;
 
@@ -113,12 +113,14 @@ test("parses plans that target an inspected DOM element ID", () => {
       goal: "설정을 저장합니다",
       expected_element: "저장 버튼",
       completion_condition: "저장 완료 표시",
+      url: "https://example.com/settings?session=ignored#save",
       target_id: "nav-session-1"
     }]
   });
   const plan = workflow.parsePlanResponse(response, 3, ["nav-session-1"]);
 
   assert.equal(plan.steps[0].targetId, "nav-session-1");
+  assert.equal(plan.steps[0].url, "https://example.com/settings");
   assert.equal("target" in plan.steps[0], false);
   assert.throws(
     () => workflow.parsePlanResponse(response, 3, ["nav-session-2"]),
@@ -126,10 +128,38 @@ test("parses plans that target an inspected DOM element ID", () => {
   );
 });
 
+test("accepts URL-only steps and rejects unsafe AI-provided URLs", () => {
+  const plan = workflow.parsePlanResponse(JSON.stringify({
+    task: "EBSi 문제집 찾기",
+    steps: [{
+      step: 1,
+      goal: "EBSi를 엽니다",
+      expected_element: "EBSi 시작 주소",
+      completion_condition: "EBSi 사이트가 열림",
+      url: "https://www.ebsi.co.kr/"
+    }]
+  }));
+  assert.equal(plan.steps[0].url, "https://www.ebsi.co.kr/");
+  assert.equal("target" in plan.steps[0], false);
+
+  const unsafePlan = JSON.stringify({
+    task: "위험 링크",
+    steps: [{
+      step: 1,
+      goal: "열기",
+      expected_element: "링크",
+      completion_condition: "열림",
+      url: "javascript:alert(1)"
+    }]
+  });
+  assert.throws(() => workflow.parsePlanResponse(unsafePlan), /HTTP 또는 HTTPS URL/);
+});
+
 test("builds a DOM-based plan prompt with the user's goal and current elements", () => {
   const pageSnapshot = {
+    pageUrl: "https://example.com",
     viewport: { width: 1280, height: 800, scrollX: 0, scrollY: 0 },
-    elements: [{ id: "nav-session-1", role: "button", text: "저장" }]
+    elements: [{ id: "nav-session-1", role: "link", text: "교재", href: "https://example.com/books" }]
   };
   const prompt = workflow.buildPlanPrompt("알림 설정 변경", pageSnapshot);
 
@@ -139,6 +169,8 @@ test("builds a DOM-based plan prompt with the user's goal and current elements",
   assert.doesNotMatch(prompt, /스크린샷/);
   assert.match(prompt, /completion_condition/);
   assert.match(prompt, /최대 3단계/);
+  assert.match(prompt, /화면 표시 문구를 구체적으로 적고/);
+  assert.match(prompt, /https:\/\/example\.com\/books/);
 });
 
 test("builds a goal-only prompt for the overall flow without collecting page elements", () => {
@@ -148,6 +180,7 @@ test("builds a goal-only prompt for the overall flow without collecting page ele
   assert.match(prompt, /전체적인 흐름/);
   assert.match(prompt, /DOM/);
   assert.match(prompt, /최대 12단계/);
+  assert.match(prompt, /공식 시작 주소를 url로 적고/);
   assert.doesNotMatch(prompt, /현재 페이지 DOM 스냅샷/);
 });
 
@@ -159,13 +192,15 @@ test("parses and validates the overall flow guide", () => {
       step: 1,
       goal: "계정 정보를 입력하고 계정을 생성합니다.",
       expected_element: "계정 생성 화면",
-      completion_condition: "계정 생성 완료 표시"
+      completion_condition: "계정 생성 완료 표시",
+      url: "https://example.com/signup?campaign=ignored"
     }]
   }));
 
   assert.equal(plan.task, "계정 설정");
   assert.equal(plan.steps.length, 1);
   assert.equal(plan.steps[0].completion_condition, "계정 생성 완료 표시");
+  assert.equal(plan.steps[0].url, "https://example.com/signup");
   assert.throws(
     () => workflow.parseOverviewResponse('{"task":"작업","steps":[{"step":2}]}'),
     /단계 번호는 1부터 순서대로/

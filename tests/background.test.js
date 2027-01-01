@@ -18,6 +18,11 @@ test("extracts visible UI metadata, omits password controls, and keeps target ID
   }, "", {
     left: 230, top: 80, right: 330, bottom: 120, width: 100, height: 40
   });
+  const bookLink = createInspectableElement("A", {
+    href: "https://example.com/books?session=private#contents"
+  }, "교재", {
+    left: 340, top: 80, right: 440, bottom: 120, width: 100, height: 40
+  });
   textInput.value = "사용자 입력 비밀";
   const pageTab = { id: 11, windowId: 1, url: "https://example.com/settings" };
   let collector;
@@ -38,19 +43,26 @@ test("extracts visible UI metadata, omits password controls, and keeps target ID
       }
     }
   };
-  const document = { querySelectorAll: () => [button, password, textInput] };
+  const document = { querySelectorAll: () => [button, password, textInput, bookLink] };
   const context = {
     chrome,
     document,
     getComputedStyle: () => ({ display: "block", visibility: "visible", opacity: "1" }),
-    window: { innerWidth: 1000, innerHeight: 700, scrollX: 0, scrollY: 0 },
+    window: {
+      innerWidth: 1000,
+      innerHeight: 700,
+      scrollX: 0,
+      scrollY: 0,
+      location: { origin: "https://example.com" }
+    },
     console,
     setTimeout,
     clearTimeout,
     Promise,
     Error,
     Number,
-    Math
+    Math,
+    URL
   };
   vm.runInNewContext(source, context);
 
@@ -62,15 +74,17 @@ test("extracts visible UI metadata, omits password controls, and keeps target ID
   });
 
   assert.equal(response.ok, true);
-  assert.equal(response.response.pageSnapshot.elements.length, 2);
-  const [buttonInfo, inputInfo] = response.response.pageSnapshot.elements;
+  assert.equal(response.response.pageSnapshot.elements.length, 3);
+  assert.equal(response.response.pageSnapshot.pageUrl, "https://example.com");
+  const [buttonInfo, inputInfo, linkInfo] = response.response.pageSnapshot.elements;
   assert.equal(buttonInfo.role, "button");
   assert.equal(buttonInfo.text, "저장");
   assert.equal(buttonInfo.rect.x, 120);
   assert.match(buttonInfo.id, /^nav-/);
   assert.equal(inputInfo.label, "검색");
   assert.equal(inputInfo.text, "");
-  assert.doesNotMatch(JSON.stringify(response.response.pageSnapshot), /사용자 입력 비밀/);
+  assert.equal(linkInfo.href, "https://example.com/books");
+  assert.doesNotMatch(JSON.stringify(response.response.pageSnapshot), /사용자 입력 비밀|session=private|#contents/);
   assert.equal(password.getAttribute("data-ai-navigator-target-id"), null);
   assert.equal(collector().elements[0].id, buttonInfo.id);
 });
@@ -235,6 +249,7 @@ function createInspectableElement(tagName, attributes, text, rect) {
   const storedAttributes = { ...attributes };
   return {
     tagName,
+    href: attributes.href,
     innerText: text,
     textContent: text,
     isContentEditable: false,

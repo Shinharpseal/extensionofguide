@@ -81,6 +81,14 @@ if (window.__aiNavigatorContentVersion !== "0.5.0") {
         font-size: clamp(16px, 1.8vw, 25px);
       }
 
+      .step-url {
+        display: block;
+        margin-top: 12px;
+        color: #2458bb;
+        font-size: clamp(14px, 1.6vw, 22px);
+        overflow-wrap: anywhere;
+      }
+
       .close {
         display: grid;
         width: 36px;
@@ -122,6 +130,7 @@ if (window.__aiNavigatorContentVersion !== "0.5.0") {
         <button class="close" type="button" aria-label="오버레이 제거">×</button>
       </div>
       <p class="guide-description"></p>
+      <a class="step-url" hidden target="_blank" rel="noopener noreferrer"></a>
       <span class="step"></span>
     </section>
   `;
@@ -132,6 +141,7 @@ if (window.__aiNavigatorContentVersion !== "0.5.0") {
   const card = shadow.querySelector(".guide-card");
   const title = shadow.querySelector(".guide-title");
   const description = shadow.querySelector(".guide-description");
+  const stepUrl = shadow.querySelector(".step-url");
   const stepIndicator = shadow.querySelector(".step");
   let activeStep;
   let activeTargetElement;
@@ -141,6 +151,21 @@ if (window.__aiNavigatorContentVersion !== "0.5.0") {
 
   function positionOverlay() {
     if (!activeStep) return;
+
+    if (!activeStep.targetId && !activeStep.target) {
+      spotlight.hidden = true;
+      const cardWidth = card.getBoundingClientRect().width || Math.min(390, window.innerWidth - 32);
+      const cardHeight = card.getBoundingClientRect().height || 180;
+      cardPosition = {
+        left: Math.max(8, Math.min(window.innerWidth - cardWidth - 8,
+          cardPosition?.left ?? (window.innerWidth - cardWidth) / 2)),
+        top: Math.max(8, Math.min(window.innerHeight - cardHeight - 8,
+          cardPosition?.top ?? (window.innerHeight - cardHeight) / 3))
+      };
+      card.style.left = `${cardPosition.left}px`;
+      card.style.top = `${cardPosition.top}px`;
+      return true;
+    }
 
     let left;
     let top;
@@ -223,11 +248,6 @@ if (window.__aiNavigatorContentVersion !== "0.5.0") {
       return false;
     }
 
-    if (!message.step?.target && !message.step?.targetId) {
-      sendResponse({ ok: false, error: "표시할 테스트 단계 데이터가 없습니다." });
-      return false;
-    }
-
     activeStep = message.step;
     activeCoordinateSpace = message.coordinateSpace === "page" ? "page" : "viewport";
     activeTargetElement = activeStep.targetId
@@ -243,12 +263,15 @@ if (window.__aiNavigatorContentVersion !== "0.5.0") {
       return false;
     }
     title.textContent = message.step.goal ?? message.step.title ?? "";
+    stepUrl.hidden = !message.step.url;
+    stepUrl.href = message.step.url ?? "";
+    stepUrl.textContent = message.step.url ?? "";
     description.textContent = [
       message.step.expected_element ? `찾을 요소: ${message.step.expected_element}` : "",
       message.step.completion_condition ? `완료 조건: ${message.step.completion_condition}` : message.step.description ?? ""
     ].filter(Boolean).join(" · ");
     stepIndicator.textContent = `단계 ${message.stepNumber} / ${message.stepCount}`;
-    if (activeCoordinateSpace === "page") {
+    if (activeCoordinateSpace === "page" && activeStep.target) {
       const pageHeight = getPageHeight();
       const scrollTop = AINavigatorWorkflow.pageTargetScrollTop(
         activeStep.target,

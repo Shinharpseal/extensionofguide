@@ -70,7 +70,7 @@
             </div>
             <span class="status-text">목표 기반 · 화면 정보 미수집</span>
           </div>
-          <p class="field-note">작업 목표를 기준으로 처음부터 완료까지의 큰 단계를 만듭니다. 먼저 아래 AI 선택에서 연결해 주세요.</p>
+          <p class="field-note">작업 목표를 기준으로 사이트 주소와 눌러야 할 메뉴 문구가 포함된 전체 흐름을 만듭니다. 현재 화면의 실제 버튼을 강조하려면 화면 기반 작업 순서도 요청하세요.</p>
           <button class="button button-secondary workflow-button" id="build-overview-button" type="button" disabled>
             전체 흐름 AI 계획 생성
           </button>
@@ -124,7 +124,7 @@
             <span class="loading-spinner" aria-hidden="true"></span>
             <span id="plan-loading-text">현재 화면을 읽어 AI 응답을 가져오는 중입니다.</span>
           </div>
-          <p class="field-note privacy-note">요청할 때마다 먼저 동의를 묻습니다. 동의하면 현재 화면에서 보이는 UI 요소(최대 250개)의 역할·레이블·짧은 텍스트·위치가 목표와 함께 선택한 AI 사이트로 전송됩니다. 입력란의 값은 읽지 않지만 화면에 직접 표시된 개인정보·결제정보 등은 포함될 수 있습니다. 동의하지 않으면 화면을 읽거나 계획을 만들 수 없으며, 다시 요청하면 동의 창이 다시 표시됩니다.</p>
+          <p class="field-note privacy-note">요청할 때마다 먼저 동의를 묻습니다. 동의하면 현재 사이트 도메인과 보이는 UI 요소(최대 250개)의 역할·레이블·짧은 텍스트·위치 및 링크 주소(쿼리·해시 제외)가 목표와 함께 선택한 AI 사이트로 전송됩니다. 입력란의 값은 읽지 않지만 화면에 직접 표시된 민감한 내용은 포함될 수 있습니다. 동의하지 않으면 화면을 읽거나 계획을 만들지 않으며, 다시 요청하면 동의 창이 다시 표시됩니다.</p>
           <label class="field-label" for="plan-prompt">요청문</label>
           <textarea id="plan-prompt" rows="7" readonly hidden></textarea>
           <button class="text-button copy-button" id="copy-plan-prompt-button" type="button" hidden>요청문 복사</button>
@@ -249,8 +249,8 @@
       </div>
       <p class="field-note" id="page-data-consent-description"></p>
       <ul class="guide-steps">
-        <li><strong>전송되는 정보</strong><span>현재 화면에 보이는 UI 요소의 역할·레이블·짧은 텍스트·위치와 작업 목표 또는 진행 질문입니다.</span></li>
-        <li><strong>제외되는 정보</strong><span>입력란의 값, 비밀번호, 파일 입력, 페이지 URL은 수집하지 않습니다. 화면에 직접 보이는 민감한 내용은 포함될 수 있습니다.</span></li>
+        <li><strong>전송되는 정보</strong><span>현재 사이트 도메인, 보이는 UI 요소의 역할·레이블·짧은 텍스트·위치, 링크 주소(쿼리·해시 제외), 작업 목표 또는 진행 질문입니다.</span></li>
+        <li><strong>제외되는 정보</strong><span>현재 페이지의 경로·쿼리·해시와 링크의 쿼리·해시, 입력란의 값, 비밀번호, 파일 입력은 수집하지 않습니다. 화면에 직접 보이는 민감한 내용은 포함될 수 있습니다.</span></li>
         <li><strong>거부할 경우</strong><span>화면을 읽거나 해당 요청을 진행하지 않습니다. 다음에 다시 요청하면 동의를 다시 선택할 수 있습니다.</span></li>
       </ul>
       <div class="consent-actions">

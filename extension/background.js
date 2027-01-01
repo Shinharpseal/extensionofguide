@@ -272,12 +272,26 @@ function collectPageSnapshot() {
       || element.isContentEditable
       ? ""
       : (element.innerText || element.textContent || "").replace(/\s+/g, " ").trim().slice(0, 160);
+    let href = "";
+    if (tag === "a" && element.href) {
+      try {
+        const url = new URL(element.href);
+        if (["http:", "https:"].includes(url.protocol) && !url.username && !url.password) {
+          url.search = "";
+          url.hash = "";
+          href = url.href.slice(0, 500);
+        }
+      } catch {
+        href = "";
+      }
+    }
 
     elements.push({
       id,
       role,
       label,
       text,
+      ...(href ? { href } : {}),
       rect: {
         x: Math.round(rect.left * 10) / 10,
         y: Math.round(rect.top * 10) / 10,
@@ -288,6 +302,7 @@ function collectPageSnapshot() {
   }
 
   return {
+    pageUrl: window.location.origin,
     viewport: {
       width: window.innerWidth,
       height: window.innerHeight,
@@ -304,6 +319,7 @@ function isValidPageSnapshot(snapshot) {
     || !Number.isFinite(snapshot.viewport?.height) || snapshot.viewport.height <= 0
     || !Number.isFinite(snapshot.viewport?.scrollX)
     || !Number.isFinite(snapshot.viewport?.scrollY)
+    || (snapshot.pageUrl !== undefined && !isSafePageOrigin(snapshot.pageUrl))
     || !Array.isArray(snapshot.elements) || snapshot.elements.length === 0
     || snapshot.elements.length > 250) {
     return false;
@@ -317,10 +333,37 @@ function isValidPageSnapshot(snapshot) {
       && typeof element.role === "string" && element.role.length <= 50
       && typeof element.label === "string" && element.label.length <= 160
       && typeof element.text === "string" && element.text.length <= 160
+      && (element.href === undefined || (
+        typeof element.href === "string" && element.href.length <= 500 && isSafePageLink(element.href)
+      ))
       && [element.rect?.x, element.rect?.y, element.rect?.width, element.rect?.height]
         .every(Number.isFinite)
       && element.rect.width > 0 && element.rect.height > 0
     )));
+}
+
+function isSafePageOrigin(value) {
+    if (typeof value !== "string") return false;
+    try {
+      const url = new URL(value);
+      return ["http:", "https:"].includes(url.protocol)
+        && !url.username && !url.password
+        && url.origin === value;
+    } catch {
+      return false;
+    }
+}
+
+function isSafePageLink(value) {
+    if (typeof value !== "string") return false;
+    try {
+      const url = new URL(value);
+      return ["http:", "https:"].includes(url.protocol)
+        && !url.username && !url.password
+        && !url.search && !url.hash;
+    } catch {
+      return false;
+    }
 }
 
 async function getExistingProviderTab(providerInfo) {
